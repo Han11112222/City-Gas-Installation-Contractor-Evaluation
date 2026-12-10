@@ -135,7 +135,22 @@ def house_type(row_use: str, row_name: str) -> str:
 # --------------------------------------------------
 @st.cache_data
 def load_raw(path) -> pd.DataFrame:
-    return pd.read_excel(path)
+    # 작업용 포상 파일처럼 '작업1_raw' 시트가 있으면 그 시트를, 없으면 첫 시트를 읽음
+    xl = pd.ExcelFile(path)
+    sheet = "작업1_raw" if "작업1_raw" in xl.sheet_names else xl.sheet_names[0]
+    df = xl.parse(sheet)
+    df.columns = [str(c).replace("\n", " ") if isinstance(c, str) else c for c in df.columns]
+    return df
+
+
+def resolve_path(year: int, path: Path):
+    """연도 파일 경로 확인. 지정한 파일이 없으면 폴더에서 '{연도}'와 '포상'이 들어간 엑셀(작업용 파일)을 찾음"""
+    if path.exists():
+        return path
+    for p in sorted(BASE_DIR.glob("*.xlsx")):
+        if str(year) in p.name and "포상" in p.name:
+            return p
+    return None
 
 
 def preprocess(df_raw: pd.DataFrame, year: int = None, include_apt: bool = False, exclude_transport: bool = True):
@@ -215,8 +230,9 @@ def preprocess(df_raw: pd.DataFrame, year: int = None, include_apt: bool = False
 @st.cache_data
 def load_yearly_dataset(exclude_transport: bool = True):
     data_by_year, years = {}, []
-    for year, path in YEARLY_FILES.items():
-        if path.exists():
+    for year, path0 in YEARLY_FILES.items():
+        path = resolve_path(year, path0)
+        if path is not None:
             df_proc, agg_all, eligible, ubt, ubt_nr, _ = preprocess(load_raw(path), year=year, exclude_transport=exclude_transport)
             data_by_year[year] = {
                 "df_proc": df_proc, "agg_all": agg_all, "eligible": eligible,
