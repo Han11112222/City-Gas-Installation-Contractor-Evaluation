@@ -228,6 +228,12 @@ def preprocess(df_raw: pd.DataFrame, year: int = None, include_apt: bool = False
 
 
 @st.cache_data
+def count_firms_with_work(df_raw: pd.DataFrame, year: int, exclude_transport: bool = True) -> int:
+    """시공실적이 있는 1종 업체 수 (공동주택 포함) - 보고서의 '시공실적 有 업체'와 같은 기준"""
+    return int(preprocess(df_raw, year=year, include_apt=True, exclude_transport=exclude_transport)[1].shape[0])
+
+
+@st.cache_data
 def load_yearly_dataset(exclude_transport: bool = True):
     data_by_year, years = {}, []
     for year, path0 in YEARLY_FILES.items():
@@ -388,7 +394,8 @@ st.markdown("---")
 
 total_usage_all = agg_all["연간사용량합계"].sum()
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("전체 시공업체 수 (1종)", f"{agg_all.shape[0]:,} 개")
+c1.metric("시공실적 有 업체 수 (1종)", f"{count_firms_with_work(raw_df_year, global_year, excl_transport):,} 개",
+          help=f"공동주택(아파트) 시공 업체 포함. 공동주택 제외 시 {agg_all.shape[0]:,}개 (포상 평가 기준)")
 c2.metric("포상 기준 충족 업체 수", f"{eligible.shape[0]:,} 개")
 c3.metric("전체 신규계량기 수 (공동주택 제외)", f"{int(agg_all['신규계량기수'].sum()):,} 전")
 c4.metric("추정 연간사용량 합계", f"{fmt_int(total_usage_all)} m³")
@@ -409,7 +416,8 @@ with tab_year_select:
 
     st.markdown(f"### {selected_year}년 포상 현황")
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("전체 시공업체 수 (1종)", f"{agg_y.shape[0]:,} 개")
+    k1.metric("시공실적 有 업체 수 (1종)", f"{count_firms_with_work(info['raw'], selected_year, excl_transport):,} 개",
+              help=f"공동주택(아파트) 시공 업체 포함. 공동주택 제외 시 {agg_y.shape[0]:,}개 (포상 평가 기준)")
     k2.metric("포상 기준 충족 업체 수", f"{elig_y.shape[0]:,} 개",
               help=f"신규계량기 {MIN_METERS}전 이상 & 연간사용량 {MIN_ANNUAL:,} m³ 이상")
     k3.metric("전체 신규계량기 수 (공동주택 제외)", f"{int(agg_y['신규계량기수'].sum()):,} 전")
@@ -521,8 +529,12 @@ with tab_rank:
                 f"전체 업체: **{agg_rank.shape[0]}개** | 연간사용량 합계: **{fmt_int(total_rank_usage)} m³**")
 
     st.markdown("---")
-    st.markdown("#### 📋 전체 업체 순위 (실적 있는 업체 전체)")
+    only_elig = st.toggle("✅ 포상 기준 충족 업체만 보기", value=True,
+                          help="끄면 실적 있는 업체 전체를 순위로 보여줍니다. (기본: 기준 충족 업체만)")
+    st.markdown("#### 📋 포상 기준 충족 업체 순위" if only_elig else "#### 📋 전체 업체 순위 (실적 있는 업체 전체)")
     all_rank = agg_rank.sort_values("연간사용량합계", ascending=False).reset_index()
+    if only_elig:
+        all_rank = all_rank[all_rank["시공업체"].isin(elig_names_rank)].reset_index(drop=True)
     all_rank["순위"] = np.arange(1, len(all_rank) + 1)
     all_rank["신규계량기 수(전)"] = all_rank["신규계량기수"].astype(int)
     all_rank["추정 연간사용량 합계(m³)"] = all_rank["연간사용량합계"].astype(float)
