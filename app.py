@@ -71,21 +71,70 @@ button[data-baseweb="tab"] {font-weight: 600; padding: 10px 14px;}
 .kpi.gold .sb {background: rgba(255,179,0,.2); color: #9A6A00;}
 .kpi.green {background: #E9F8F5; border-color: #C5EDE6;}
 .kpi.green .sb {background: rgba(22,163,148,.15); color: #0E7A6E;}
+.kpi .cmp {margin-top: 10px; padding-top: 9px; border-top: 1px dashed rgba(31,42,68,.18); font-size: .8rem;
+           display: flex; flex-direction: column; gap: 3px;}
+.kpi.primary .cmp {border-top-color: rgba(255,255,255,.35);}
+.kpi .cmp .pv {opacity: .8;}
+.kpi .cmp .up {font-weight: 700; color: #0E7A6E;}
+.kpi .cmp .dn {font-weight: 700; color: #D6453B;}
+.kpi .cmp .eq {font-weight: 700; opacity: .7;}
+.kpi.primary .cmp .up, .kpi.primary .cmp .dn, .kpi.primary .cmp .eq {color: #fff;}
+.rank-table {width: 100%; border-collapse: collapse; font-size: .92rem; margin: 6px 0 4px 0;}
+.rank-table th {background: #E4E7EC; color: #1F2A44; font-weight: 700; padding: 10px 12px; text-align: center;
+                border-bottom: 1px solid #CBD2DC;}
+.rank-table td {padding: 9px 12px; text-align: right; border-bottom: 1px solid #EEF0F4; color: #1F2A44;}
+.rank-table td.l {text-align: left;}
+.rank-table td.c {text-align: center;}
+.rank-table tr.first td {background: #FFD700; font-weight: 700;}
 .section-title {font-size: 1.15rem; font-weight: 700; margin: 22px 0 6px 0;}
 </style>
 """, unsafe_allow_html=True)
 
 
+def delta_html(cur, prev, unit="", pct=True):
+    """전년 대비 증감 표시 (▲ 증가 / ▼ 감소)"""
+    if prev is None or cur is None:
+        return ""
+    d = cur - prev
+    if abs(d) < 1e-9:
+        return "<span class='eq'>― 동일</span>"
+    cls, arrow = ("up", "▲") if d > 0 else ("dn", "▼")
+    p = f" ({d / prev * 100:+.1f}%)" if pct and prev else ""
+    return f"<span class='{cls}'>{arrow} {abs(d):,.0f}{unit}{p}</span>"
+
+
 def kpi_row(cards):
-    """cards: [{label, value, unit, sub, tone}] → 박스형 KPI 한 줄 (tone: primary/gold/green/없음)"""
+    """cards: [{label, value, unit, sub, tone, prev_label, prev_value, delta}] → 박스형 KPI (prev_* 가 있으면 전년 비교 줄 표시)"""
     html = ['<div class="kpi-grid">']
     for c in cards:
         unit = f"<small>{c['unit']}</small>" if c.get("unit") else ""
         sub = f"<div class='sb'>{c['sub']}</div>" if c.get("sub") else ""
+        cmp_ = ""
+        if c.get("prev_value") is not None:
+            cmp_ = (f"<div class='cmp'><span class='pv'>{c.get('prev_label', '전년')} {c['prev_value']}</span>"
+                    f"{c.get('delta', '')}</div>")
+        txt = "" if str(c["value"]).replace(",", "").replace(".", "").isdigit() else " txt"
         html.append(f"<div class='kpi {c.get('tone', '')}'><div class='lb'>{c['label']}</div>"
-                    f"<div class='vl{'' if str(c['value']).replace(',', '').replace('.', '').isdigit() else ' txt'}'>{c['value']}{unit}</div>{sub}</div>")
+                    f"<div class='vl{txt}'>{c['value']}{unit}</div>{sub}{cmp_}</div>")
     html.append("</div>")
     st.markdown("".join(html), unsafe_allow_html=True)
+
+
+def rank_table(df: pd.DataFrame, left_cols=("시공업체",), center_cols=("순위",)):
+    """헤더 회색 / 1위 행만 노란색인 순위표(HTML)"""
+    import html as _h
+    head = "".join(f"<th>{_h.escape(str(c))}</th>" for c in df.columns)
+    rows = []
+    for i, r in enumerate(df.itertuples(index=False)):
+        tds = []
+        for c, v in zip(df.columns, r):
+            cls = "l" if c in left_cols else ("c" if c in center_cols else "")
+            if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
+                v = f"{v:,.0f}"
+            tds.append(f"<td class='{cls}'>{_h.escape(str(v))}</td>")
+        rows.append(f"<tr class='{'first' if i == 0 else ''}'>{''.join(tds)}</tr>")
+    st.markdown(f"<table class='rank-table'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
+                unsafe_allow_html=True)
 
 
 def style_fig(fig):
@@ -470,22 +519,52 @@ total_usage_all = agg_all["연간사용량합계"].sum()
 n_work = count_firms_with_work(raw_df_year, global_year, excl_transport)
 el_meters = int(eligible["신규계량기수"].sum()) if not eligible.empty else 0
 el_usage = eligible["연간사용량합계"].sum() if not eligible.empty else 0
+
+# 전년도 값 (전년 파일이 있을 때만)
+prev_year = global_year - 1
+pv = None
+if prev_year in data_by_year:
+    pinfo = data_by_year[prev_year]
+    p_el, p_agg = pinfo["eligible"], pinfo["agg_all"]
+    pv = {
+        "work": count_firms_with_work(pinfo["raw"], prev_year, excl_transport),
+        "elig": int(p_el.shape[0]),
+        "meters": int(p_agg["신규계량기수"].sum()),
+        "usage": float(p_agg["연간사용량합계"].sum()),
+        "top": p_el.index[0] if not p_el.empty else "-",
+        "top_usage": float(p_el["연간사용량합계"].iloc[0]) if not p_el.empty else 0.0,
+    }
+meters_now = int(agg_all["신규계량기수"].sum())
+top_now = eligible.index[0] if not eligible.empty else "-"
+top_usage_now = float(eligible["연간사용량합계"].iloc[0]) if not eligible.empty else 0.0
+
+
+def cmp_kw(key, cur, unit="", fmt=lambda x: f"{x:,.0f}"):
+    if pv is None:
+        return {}
+    return {"prev_label": f"{prev_year}년", "prev_value": fmt(pv[key]) + (f" {unit}" if unit else ""),
+            "delta": delta_html(cur, pv[key], unit)}
+
+
 kpi_row([
     {"label": "시공실적 有 업체 (1종)", "value": f"{n_work:,}", "unit": "개", "tone": "primary",
-     "sub": f"공동주택 제외 {agg_all.shape[0]:,}개 (평가 기준)"},
+     "sub": f"공동주택 제외 {agg_all.shape[0]:,}개 (평가 기준)", **cmp_kw("work", n_work, "개")},
     {"label": "포상 기준 충족 업체", "value": f"{eligible.shape[0]:,}", "unit": "개", "tone": "gold",
-     "sub": f"충족 비율 {eligible.shape[0] / agg_all.shape[0] * 100 if agg_all.shape[0] else 0:.1f}%"},
-    {"label": "신규계량기 (공동주택 제외)", "value": f"{int(agg_all['신규계량기수'].sum()):,}", "unit": "전",
-     "sub": f"충족 업체 {el_meters:,}전"},
+     "sub": f"충족 비율 {eligible.shape[0] / agg_all.shape[0] * 100 if agg_all.shape[0] else 0:.1f}%",
+     **cmp_kw("elig", eligible.shape[0], "개")},
+    {"label": "신규계량기 (공동주택 제외)", "value": f"{meters_now:,}", "unit": "전",
+     "sub": f"충족 업체 {el_meters:,}전", **cmp_kw("meters", meters_now, "전")},
     {"label": "추정 연간사용량 합계", "value": fmt_int(total_usage_all), "unit": "m³", "tone": "green",
-     "sub": f"충족 업체 {el_usage / total_usage_all * 100 if total_usage_all else 0:.1f}%"},
-    {"label": "사용량 1위 (충족 업체)", "value": eligible.index[0] if not eligible.empty else "-",
-     "sub": f"{fmt_int(eligible['연간사용량합계'].iloc[0])} m³" if not eligible.empty else ""},
+     "sub": f"충족 업체 {el_usage / total_usage_all * 100 if total_usage_all else 0:.1f}%",
+     **cmp_kw("usage", total_usage_all, "m³")},
+    {"label": "사용량 1위 (충족 업체)", "value": top_now,
+     "sub": f"{fmt_int(top_usage_now)} m³",
+     **({"prev_label": f"{prev_year}년", "prev_value": f"{pv['top']}",
+         "delta": delta_html(top_usage_now, pv["top_usage"], "m³")} if pv else {})},
 ])
 
-tab_year_select, tab_rank, tab_type, tab_detail, tab_special, tab_final, tab_yearly = st.tabs(
-    ["📅 연도별 포상 현황", "업체별 순위", "용도별 분석", "업체별 용도 분석",
-     "🏅 특별포상(산업·영업·업무)", "최종분석", "연간분석"]
+tab_year_select, tab_detail, tab_special, tab_final, tab_yearly = st.tabs(
+    ["📅 연도별 포상 현황", "업체별 용도 분석", "🏅 특별포상(산업·영업·업무)", "최종분석", "연간분석"]
 )
 
 # ==================================================
@@ -511,28 +590,9 @@ with tab_year_select:
         elig_disp["계량기당 평균(m³/전)"] = elig_disp["계량기당_평균연간사용량"].astype(float)
         elig_disp["기존주택 개발수(전)"] = elig_disp["기존주택개발수"].astype(int)
 
-        def highlight_top3(row):
-            if row["순위"] == 1:
-                return ["background-color:#FFD700;font-weight:bold"] * len(row)
-            elif row["순위"] == 2:
-                return ["background-color:#E8E8E8;font-weight:bold"] * len(row)
-            elif row["순위"] == 3:
-                return ["background-color:#CD853F;color:white;font-weight:bold"] * len(row)
-            return [""] * len(row)
-
         disp_cols = ["순위", "시공업체", "신규계량기 수(전)", "추정 연간사용량(m³)", "계량기당 평균(m³/전)", "기존주택 개발수(전)"]
-        st.dataframe(
-            center_style(elig_disp[disp_cols], highlight_top3),
-            width="stretch", hide_index=True,
-            column_config={
-                "순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
-                "신규계량기 수(전)": num_cfg("신규계량기 수(전)", "전"),
-                "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)"),
-                "계량기당 평균(m³/전)": num_cfg("계량기당 평균(m³/전)"),
-                "기존주택 개발수(전)": num_cfg("기존주택 개발수(전)", "전"),
-            },
-        )
-        st.caption("🥇 금색=1위 / 🥈 은색=2위 / 🥉 동색=3위")
+        rank_table(elig_disp[disp_cols])
+        st.caption("노란색 = 1위")
 
         st.markdown("---")
         st.markdown(f"#### 📊 {selected_year}년 포상 기준 충족 업체 사용량 비교")
@@ -599,183 +659,6 @@ with tab_year_select:
 
     st.dataframe(center_style(compare_df, hl_sel_year), width="stretch", hide_index=True)
     st.caption("파란색 행 = 현재 선택된 연도")
-
-# ==================================================
-# 탭2: 업체별 순위
-# ==================================================
-with tab_rank:
-    st.subheader("📈 전체 업체 순위 (연간 사용량 기준)")
-    col_toggle, col_info = st.columns([1, 3])
-    with col_toggle:
-        include_apt_rank = st.toggle("🏢 공동주택(아파트) 포함", value=False,
-                                     help="켜면 아파트 시공 실적을 포함하여 계산합니다. 기본값은 제외(포상 기준).")
-    df_rank, agg_rank, eligible_rank, _, _, _ = preprocess(raw_df_year, year=global_year, include_apt=include_apt_rank, exclude_transport=excl_transport)
-    elig_names_rank = set(eligible_rank.index.tolist())
-    apt_label = "공동주택(아파트) 포함" if include_apt_rank else "공동주택(아파트) 제외"
-
-    with col_info:
-        total_rank_usage = agg_rank["연간사용량합계"].sum()
-        top10_rank_share = (agg_rank.sort_values("연간사용량합계", ascending=False)["연간사용량합계"].head(10).sum()
-                            / total_rank_usage if total_rank_usage > 0 else 0)
-        kpi_row([
-            {"label": "현재 모드", "value": apt_label.replace("공동주택(아파트) ", "아파트 "), "tone": "primary"},
-            {"label": "포상 기준 충족", "value": f"{len(elig_names_rank)}", "unit": "개", "tone": "gold"},
-            {"label": "전체 업체", "value": f"{agg_rank.shape[0]}", "unit": "개"},
-            {"label": "연간사용량 합계", "value": fmt_int(total_rank_usage), "unit": "m³", "tone": "green"},
-        ])
-
-    st.markdown("---")
-    only_elig = st.toggle("✅ 포상 기준 충족 업체만 보기", value=True,
-                          help="끄면 실적 있는 업체 전체를 순위로 보여줍니다. (기본: 기준 충족 업체만)")
-    st.markdown("#### 📋 포상 기준 충족 업체 순위" if only_elig else "#### 📋 전체 업체 순위 (실적 있는 업체 전체)")
-    all_rank = agg_rank.sort_values("연간사용량합계", ascending=False).reset_index()
-    if only_elig:
-        all_rank = all_rank[all_rank["시공업체"].isin(elig_names_rank)].reset_index(drop=True)
-    all_rank["순위"] = np.arange(1, len(all_rank) + 1)
-    all_rank["신규계량기 수(전)"] = all_rank["신규계량기수"].astype(int)
-    all_rank["추정 연간사용량 합계(m³)"] = all_rank["연간사용량합계"].astype(float)
-    all_rank["포상기준충족여부"] = all_rank["시공업체"].apply(lambda x: "✅ 충족" if x in elig_names_rank else "")
-
-    def hl_rank(row):
-        return ["background-color:#FFF4CC; font-weight:bold"] * len(row) if row["시공업체"] in elig_names_rank else [""] * len(row)
-
-    st.dataframe(
-        center_style(all_rank[["순위", "시공업체", "신규계량기 수(전)", "추정 연간사용량 합계(m³)", "포상기준충족여부"]], hl_rank),
-        width="stretch", hide_index=True,
-        column_config={
-            "순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
-            "신규계량기 수(전)": num_cfg("신규계량기 수(전)", "전"),
-            "추정 연간사용량 합계(m³)": num_cfg("추정 연간사용량 합계(m³)"),
-        },
-    )
-    st.caption(f"🟡 노란색 행: 포상 기준(**{MIN_METERS}전 이상 & {MIN_ANNUAL:,} m³ 이상**) 충족 업체 | "
-               f"상위 10개 업체 비중: **{top10_rank_share*100:.1f}%**")
-
-    st.markdown("---")
-    st.markdown("#### 🏆 포상 기준 충족 업체 사용량 비교")
-    if eligible_rank.empty:
-        st.info("포상 기준을 만족하는 업체가 없습니다.")
-    else:
-        chart_df = eligible_rank.reset_index().sort_values("연간사용량합계", ascending=False).head(20)
-        fig = px.bar(chart_df, x="시공업체", y="연간사용량합계", text="연간사용량합계", color_discrete_sequence=["#FFB300"])
-        fig.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-        fig.update_layout(xaxis_title="시공업체", yaxis_title="추정 연간사용량 합계(m³)", margin=dict(l=10, r=10, t=40, b=10))
-        show_fig(fig)
-
-# ==================================================
-# 탭3: 용도별 분석
-# ==================================================
-with tab_type:
-    st.subheader("📊 대분류별 사용량 요약 (가정용 vs 가정용외)")
-    df_home = df_proc[df_proc["용도"] == "단독주택"]
-    df_nonres_rows = df_proc[(df_proc["용도"] != "단독주택") & (df_proc["용도"] != "공동주택")]
-    total_m3 = df_proc["연간사용량_추정"].sum()
-
-    big_df = pd.DataFrame([
-        {"대분류": "가정용(공동주택 제외)", "계량기 수(전)": df_home["계량기번호"].nunique(), "사용량": df_home["연간사용량_추정"].sum()},
-        {"대분류": "가정용외", "계량기 수(전)": df_nonres_rows["계량기번호"].nunique(), "사용량": df_nonres_rows["연간사용량_추정"].sum()},
-        {"대분류": "합계", "계량기 수(전)": df_proc["계량기번호"].nunique(), "사용량": total_m3},
-    ])
-    big_df["비중"] = np.where(big_df["대분류"] == "합계", 100.0, big_df["사용량"] / total_m3 * 100 if total_m3 > 0 else 0)
-    show = pd.DataFrame({
-        "대분류": big_df["대분류"],
-        "계량기 수(전)": big_df["계량기 수(전)"].map(lambda x: f"{int(x):,}"),
-        "추정 연간사용량(m³)": big_df["사용량"].map(lambda x: f"{x:,.0f}"),
-        "사용량 비중(%)": big_df["비중"].map(lambda x: f"{x:.1f}%"),
-    })
-    st.dataframe(center_style(show), width="stretch", hide_index=True)
-
-    st.markdown("---")
-    st.markdown("#### 📌 대분류별·용도별 시공업체 순위")
-    sub_tab1, sub_tab2, sub_tab3 = st.tabs(["가정용(단독주택) 순위", "가정용외 순위", "가정용외 용도별 분석"])
-
-    with sub_tab1:
-        res = usage_by_type[usage_by_type["용도"] == "단독주택"].copy()
-        if res.empty:
-            st.info("단독주택 데이터가 없습니다.")
-        else:
-            res = res.sort_values("연간사용량_추정", ascending=False)
-            res["순위"] = np.arange(1, len(res) + 1)
-            res["추정 연간사용량(m³)"] = res["연간사용량_추정"].astype(float)
-            res["전수(전)"] = res["전수"].astype(int)
-            st.dataframe(center_style(res[["순위", "시공업체", "추정 연간사용량(m³)", "전수(전)"]]),
-                         width="stretch", hide_index=True,
-                         column_config={"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
-                                        "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)"),
-                                        "전수(전)": num_cfg("전수(전)", "전")})
-            fig_r = px.bar(res.head(15), x="시공업체", y="연간사용량_추정", text="추정 연간사용량(m³)")
-            fig_r.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-            fig_r.update_layout(xaxis_title="시공업체", yaxis_title="단독주택 추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            show_fig(fig_r)
-
-    with sub_tab2:
-        nonres_comp = (usage_by_type_nonres.groupby("시공업체")
-                       .agg(연간사용량_추정=("연간사용량_추정", "sum"), 전수=("전수", "sum"))
-                       .reset_index().sort_values("연간사용량_추정", ascending=False))
-        if nonres_comp.empty:
-            st.info("가정용외 데이터가 없습니다.")
-        else:
-            nonres_comp["순위"] = np.arange(1, len(nonres_comp) + 1)
-            nonres_comp["추정 연간사용량(m³)"] = nonres_comp["연간사용량_추정"].astype(float)
-            nonres_comp["전수(전)"] = nonres_comp["전수"].astype(int)
-            st.dataframe(center_style(nonres_comp[["순위", "시공업체", "추정 연간사용량(m³)", "전수(전)"]]),
-                         width="stretch", hide_index=True,
-                         column_config={"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
-                                        "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)"),
-                                        "전수(전)": num_cfg("전수(전)", "전")})
-            fig_nr = px.bar(nonres_comp.head(15), x="시공업체", y="연간사용량_추정", text="추정 연간사용량(m³)")
-            fig_nr.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-            fig_nr.update_layout(xaxis_title="시공업체", yaxis_title="가정용외 추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            show_fig(fig_nr)
-
-    with sub_tab3:
-        st.markdown("##### 📌 가정용외 용도별 1위 시공업체")
-        type_sum = (usage_by_type_nonres.groupby("용도")
-                    .agg(총연간사용량=("연간사용량_추정", "sum"), 업체수=("시공업체", "nunique")).reset_index())
-        idx_max = usage_by_type_nonres.groupby("용도")["연간사용량_추정"].idxmax()
-        top_per = usage_by_type_nonres.loc[idx_max, ["용도", "시공업체", "연간사용량_추정", "전수"]]
-        type_sum = type_sum.merge(top_per, on="용도", how="left")
-        if type_sum.empty:
-            st.info("가정용외 용도 데이터가 없습니다.")
-        else:
-            type_sum["1위 연간사용량(m³)"] = type_sum["연간사용량_추정"].astype(float)
-            type_sum["1위 전수(전)"] = type_sum["전수"].astype(int)
-            type_sum = type_sum.rename(columns={"시공업체": "1위 시공업체"})
-            st.dataframe(center_style(type_sum[["용도", "1위 시공업체", "1위 연간사용량(m³)", "1위 전수(전)"]]),
-                         width="stretch", hide_index=True,
-                         column_config={"1위 연간사용량(m³)": num_cfg("1위 연간사용량(m³)"),
-                                        "1위 전수(전)": num_cfg("1위 전수(전)", "전")})
-
-            st.markdown("---")
-            st.markdown("##### 📌 가정용외 용도별 시공업체 순위")
-            selected_type = st.selectbox("용도 선택 (가정용외)", sorted(type_sum["용도"].unique()))
-            sub = usage_by_type_nonres[usage_by_type_nonres["용도"] == selected_type].copy()
-            sub = sub.sort_values("연간사용량_추정", ascending=False)
-            sub["순위"] = np.arange(1, len(sub) + 1)
-            sub["추정 연간사용량(m³)"] = sub["연간사용량_추정"].astype(float)
-            sub["전수(전)"] = sub["전수"].astype(int)
-            st.dataframe(center_style(sub[["순위", "시공업체", "추정 연간사용량(m³)", "전수(전)"]]),
-                         width="stretch", hide_index=True,
-                         column_config={"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
-                                        "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)"),
-                                        "전수(전)": num_cfg("전수(전)", "전")})
-            fig_t = px.bar(sub.head(15), x="시공업체", y="연간사용량_추정", text="추정 연간사용량(m³)")
-            fig_t.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-            fig_t.update_layout(xaxis_title="시공업체", yaxis_title=f"{selected_type} 추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            show_fig(fig_t)
-
-            st.markdown("---")
-            st.markdown(f"##### 🧾 {selected_type} 상세 리스트")
-            selected_company_type = st.selectbox(f"{selected_type} 시공업체 선택", sub["시공업체"].tolist())
-            detail = df_proc[(df_proc["용도"] == selected_type) & (df_proc["시공업체"] == selected_company_type)].copy()
-            if detail.empty:
-                st.info("선택한 시공업체의 해당 용도 시공 내역이 없습니다.")
-            else:
-                detail = detail.sort_values("연간사용량_추정", ascending=False)
-                detail["연간사용량_추정(m³)"] = detail["연간사용량_추정"].astype(float)
-                exist_cols = [c for c in ["계량기번호", "고객명", "주소", "자체업종명", "등급", "연간사용량_추정(m³)"] if c in detail.columns]
-                st.dataframe(center_style(detail[exist_cols]), width="stretch", hide_index=True,
-                             column_config={"연간사용량_추정(m³)": num_cfg("연간사용량_추정(m³)")})
 
 # ==================================================
 # 탭4: 업체별 용도 분석
