@@ -678,11 +678,21 @@ with tab_year_select:
                                       xref="x", yref="y", axref="x", ayref="y", showarrow=True, arrowhead=3,
                                       arrowsize=1.2, arrowwidth=2, arrowcolor=tr.line.color, standoff=6, text="")
     elif sc_pick.startswith("▶"):
-        sc_all = sc_all.sort_values("연도")
-        fig_sc = px.scatter(sc_all, x="신규계량기수", y="연간사용량(m³)", color="구분", hover_name="시공업체",
+        sc_anim = sc_all.sort_values("연도").copy()
+        # 첫 해에 없는 구분(예: 충족 후 미달)도 처음부터 트레이스가 만들어지도록 빈 점을 넣고,
+        # 연도마다 트레이스 순서가 어긋나 점이 사라지는 문제를 막기 위해 프레임을 아래에서 다시 맞춘다.
+        _dummy = pd.DataFrame([{"시공업체": f"_dummy_{c}", "신규계량기수": np.nan, "연간사용량(m³)": np.nan,
+                                "연도": f"{years[0]}년", "구분": c} for c in cat_ord["구분"]])
+        sc_anim = pd.concat([sc_anim, _dummy], ignore_index=True)
+        fig_sc = px.scatter(sc_anim, x="신규계량기수", y="연간사용량(m³)", color="구분", hover_name="시공업체",
                             animation_frame="연도", animation_group="시공업체", color_discrete_map=cmap,
                             log_x=True, log_y=True, labels={"신규계량기수": "신규계량기 수(전, 로그)"},
                             range_x=rng_x, range_y=rng_y, category_orders=cat_ord)
+        import plotly.graph_objects as _go
+        _names = [t.name for t in fig_sc.data]
+        for _f in fig_sc.frames:
+            _m = {t.name: t for t in _f.data}
+            _f.data = [_m[n] if n in _m else _go.Scatter(x=[], y=[], name=n, mode="markers", showlegend=False) for n in _names]
     else:
         yr = sc_pick
         fig_sc = px.scatter(sc_all[sc_all["연도"] == yr], x="신규계량기수", y="연간사용량(m³)", color="구분",
@@ -731,18 +741,22 @@ with tab_year_select:
 
     st.markdown("---")
     st.markdown("#### 🔍 연도별 용도별 사용량 패턴 변화")
-    st.caption("버튼을 눌러 비교할 용도를 켜고 끌 수 있습니다. (공동주택·수송용 제외, 기타 = 열병합용 등)")
+    st.caption("버튼을 눌러 비교할 용도를 켜고 끌 수 있습니다. 막대 위 숫자 = 추정 연간사용량(m³) / 괄호 = 전수. (공동주택·수송용 제외, 기타 = 열병합용 등)")
     cat_rows = []
     for y in years:
         df_y = data_by_year[y]["df_proc"]
         dh = df_y[df_y["용도"] == "단독주택"]
         dnr = df_y[(df_y["용도"] != "단독주택") & (df_y["용도"] != "공동주택")]
-        vals = {"가정용(공동주택 제외)": dh["연간사용량_추정"].sum(), "가정용외 합계": dnr["연간사용량_추정"].sum()}
+        vals = {"가정용(공동주택 제외)": (dh["연간사용량_추정"].sum(), len(dh)),
+                "가정용외 합계": (dnr["연간사용량_추정"].sum(), len(dnr))}
         for u in ["산업용", "업무용", "영업용"]:
-            vals[u] = dnr.loc[dnr["용도"] == u, "연간사용량_추정"].sum()
-        vals["기타"] = dnr.loc[~dnr["용도"].isin(["산업용", "업무용", "영업용"]), "연간사용량_추정"].sum()
-        for k_, v_ in vals.items():
-            cat_rows.append({"연도": f"{y}년", "구분": k_, "연간사용량(m³)": float(v_)})
+            _d = dnr[dnr["용도"] == u]
+            vals[u] = (_d["연간사용량_추정"].sum(), len(_d))
+        _d = dnr[~dnr["용도"].isin(["산업용", "업무용", "영업용"])]
+        vals["기타"] = (_d["연간사용량_추정"].sum(), len(_d))
+        for k_, (v_, n_) in vals.items():
+            cat_rows.append({"연도": f"{y}년", "구분": k_, "연간사용량(m³)": float(v_), "전수": int(n_),
+                             "라벨": f"{v_:,.0f}<br>({n_:,}전)"})
     cat_df = pd.DataFrame(cat_rows)
     cat_order = ["가정용(공동주택 제외)", "가정용외 합계", "산업용", "업무용", "영업용", "기타"]
     cat_color = {"가정용(공동주택 제외)": "#0066CC", "가정용외 합계": "#86C8FF", "산업용": "#E5604D",
@@ -753,9 +767,10 @@ with tab_year_select:
         st.info("비교할 용도 버튼을 하나 이상 눌러주세요.")
     else:
         cdf = cat_df[cat_df["구분"].isin(pick_cat)]
-        fig_cat = px.bar(cdf, x="연도", y="연간사용량(m³)", color="구분", barmode="group", text="연간사용량(m³)",
+        fig_cat = px.bar(cdf, x="연도", y="연간사용량(m³)", color="구분", barmode="group", text="라벨",
+                         hover_data={"전수": True, "라벨": False},
                          category_orders={"구분": [c for c in cat_order if c in pick_cat]}, color_discrete_map=cat_color)
-        fig_cat.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
+        fig_cat.update_traces(textposition="outside")
         fig_cat.update_layout(yaxis_title="연간사용량(m³)", legend_title="", margin=dict(l=10, r=10, t=60, b=10),
                               height=480)
         show_fig(fig_cat)
