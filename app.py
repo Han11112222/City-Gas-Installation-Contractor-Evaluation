@@ -589,8 +589,17 @@ with tab_year_select:
         elig_disp["계량기당 평균(m³/전)"] = elig_disp["계량기당_평균연간사용량"].astype(float)
         elig_disp["기존주택 개발수(전)"] = elig_disp["기존주택개발수"].astype(int)
 
-        disp_cols = ["순위", "시공업체", "신규계량기 수(전)", "추정 연간사용량(m³)", "계량기당 평균(m³/전)", "기존주택 개발수(전)"]
-        rank_table(elig_disp[disp_cols])
+        # 비고: 1위 = 1위 포상 / 영업용 1위(1위 업체 제외, 기준 충족 업체) = 특별상 포상
+        elig_disp["비고"] = ""
+        elig_disp.loc[elig_disp["순위"] == 1, "비고"] = "1위 포상"
+        _sp = special_rank(info["df_proc"], "영업용")
+        _first = elig_disp.loc[elig_disp["순위"] == 1, "시공업체"].tolist()
+        _cand = _sp[_sp["시공업체"].isin(elig_disp["시공업체"]) & ~_sp["시공업체"].isin(_first)]
+        if not _cand.empty:
+            elig_disp.loc[elig_disp["시공업체"] == _cand["시공업체"].iloc[0], "비고"] = "특별상 포상 (영업용 1위)"
+
+        disp_cols = ["순위", "시공업체", "신규계량기 수(전)", "추정 연간사용량(m³)", "계량기당 평균(m³/전)", "기존주택 개발수(전)", "비고"]
+        rank_table(elig_disp[disp_cols], left_cols=("시공업체", "비고"))
         st.caption("노란색 = 1위")
 
         st.markdown("---")
