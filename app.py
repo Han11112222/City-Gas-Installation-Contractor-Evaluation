@@ -777,43 +777,69 @@ with tab_year_select:
                               height=480)
         show_fig(fig_cat)
 
-    # ---- 선택한 가정용 제외 용도의 업체별 순위 (사용량 많은 순) ----
-    st.markdown("##### 📋 선택한 용도의 업체별 순위 (사용량 많은 순)")
+    # ---- 위 그래프에서 선택한 용도별 리스트 (용도마다: 연도별 전체량 + 업체 리스트) ----
+    st.markdown("##### 📋 선택한 용도별 업체 리스트 (사용량 많은 순)")
     _non_home = ["산업용", "업무용", "영업용", "기타"]
     _sel_use = [c for c in (pick_cat or []) if c in _non_home]
+    _sections = [(u_, [u_]) for u_ in _sel_use]
     if pick_cat and "가정용외 합계" in pick_cat and not _sel_use:
-        _sel_use = list(_non_home)                    # 가정용외 합계만 선택 → 모든 가정용외 용도
-    if not _sel_use:
+        _sections = [("가정용외 합계", list(_non_home))]          # 가정용외 합계만 선택 → 전체 한 묶음
+    if not _sections:
         st.info("위 버튼에서 산업용 · 업무용 · 영업용 · 기타 중 하나 이상을 눌러주세요. (가정용외 합계만 눌러도 전체 순위가 나옵니다)")
     else:
-        _yr = st.radio("순위 기준 연도", years, index=len(years) - 1, horizontal=True,
+        _yr = st.radio("업체 리스트 기준 연도", years, index=len(years) - 1, horizontal=True,
                        format_func=lambda x: f"{x}년", key="use_rank_year")
-        _df = data_by_year[_yr]["df_proc"]
-        _df = _df[(_df["용도"] != "단독주택") & (_df["용도"] != "공동주택")].copy()
-        _df["구분"] = np.where(_df["용도"].isin(["산업용", "업무용", "영업용"]), _df["용도"], "기타")
-        _df = _df[_df["구분"].isin(_sel_use)]
-        if _df.empty:
-            st.info(f"{_yr}년에는 선택한 용도의 실적이 없습니다.")
-        else:
-            _rk = _df.groupby("시공업체").agg(전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum")).reset_index()
-            for u_ in _sel_use:       # 용도별 사용량 열 (2개 이상 선택했을 때 비교용)
-                _rk[f"{u_}(m³)"] = _rk["시공업체"].map(_df[_df["구분"] == u_].groupby("시공업체")["연간사용량_추정"].sum()).fillna(0)
+
+        def _nonhome(y):
+            d_ = data_by_year[y]["df_proc"]
+            d_ = d_[(d_["용도"] != "단독주택") & (d_["용도"] != "공동주택")].copy()
+            d_["구분"] = np.where(d_["용도"].isin(["산업용", "업무용", "영업용"]), d_["용도"], "기타")
+            return d_
+
+        _nh = {y: _nonhome(y) for y in years}
+
+        def _hl_top(row):
+            return ["background-color:#FFD700;font-weight:bold"] * len(row) if row["순위"] == 1 else [""] * len(row)
+
+        def _section(title, uses):
+            st.markdown(f"**{title}**")
+            # 연도별 전체량
+            _yy = []
+            for y in years:
+                _d = _nh[y][_nh[y]["구분"].isin(uses)]
+                _yy.append({"연도": f"{y}년", "전체 사용량(m³)": float(_d["연간사용량_추정"].sum()), "전수(전)": int(len(_d)),
+                            "업체 수": int(_d["시공업체"].nunique())})
+            _ydf = pd.DataFrame(_yy)
+            st.dataframe(center_style(_ydf, lambda r: ["background-color:#E3F2FD;font-weight:bold"] * len(r)
+                                      if r["연도"] == f"{_yr}년" else [""] * len(r)),
+                         width="stretch", hide_index=True,
+                         column_config={"전체 사용량(m³)": num_cfg("전체 사용량(m³)"), "전수(전)": num_cfg("전수(전)", "전")})
+            # 선택 연도 업체 리스트
+            _d = _nh[_yr][_nh[_yr]["구분"].isin(uses)]
+            if _d.empty:
+                st.info(f"{_yr}년에는 {title} 실적이 없습니다.")
+                return
+            _rk = _d.groupby("시공업체").agg(전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum")).reset_index()
             _rk = _rk.sort_values("사용량", ascending=False).reset_index(drop=True)
             _rk["순위"] = np.arange(1, len(_rk) + 1)
             _rk["비중"] = (_rk["사용량"] / _rk["사용량"].sum() * 100).map(lambda x: f"{x:.1f}%")
             _rk = _rk.rename(columns={"전수": "전수(전)", "사용량": "추정 연간사용량(m³)"})
-            _cols = ["순위", "시공업체", "전수(전)", "추정 연간사용량(m³)", "비중"] + ([f"{u_}(m³)" for u_ in _sel_use] if len(_sel_use) > 1 else [])
-            st.caption(f"{_yr}년 · 선택 용도: {', '.join(_sel_use)} · 업체 {len(_rk)}곳 · 합계 {fmt_int(_rk['추정 연간사용량(m³)'].sum())} m³ ({int(_rk['전수(전)'].sum()):,}전)")
+            st.caption(f"{_yr}년 {title} · 업체 {len(_rk)}곳")
+            st.dataframe(center_style(_rk[["순위", "시공업체", "전수(전)", "추정 연간사용량(m³)", "비중"]], _hl_top),
+                         width="stretch", hide_index=True, height=min(36 * (len(_rk) + 1) + 3, 460),
+                         column_config={"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
+                                        "전수(전)": num_cfg("전수(전)", "전"),
+                                        "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)")})
 
-            def _hl_top(row):
-                return ["background-color:#FFD700;font-weight:bold"] * len(row) if row["순위"] == 1 else [""] * len(row)
-
-            _cfg = {"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
-                    "전수(전)": num_cfg("전수(전)", "전"), "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)")}
-            for u_ in _sel_use:
-                _cfg[f"{u_}(m³)"] = num_cfg(f"{u_}(m³)")
-            st.dataframe(center_style(_rk[_cols], _hl_top), width="stretch", hide_index=True,
-                         height=min(36 * (len(_rk) + 1) + 3, 500), column_config=_cfg)
+        if len(_sections) == 2:
+            for _col, (t_, u_) in zip(st.columns(2), _sections):
+                with _col:
+                    _section(t_, u_)
+        else:
+            for t_, u_ in _sections:
+                _section(t_, u_)
+                if len(_sections) > 1:
+                    st.markdown("---")
 
     st.markdown("---")
     with st.expander(f"📋 {selected_year}년 전체 업체 현황 (포상 기준 미달 포함)", expanded=False):
