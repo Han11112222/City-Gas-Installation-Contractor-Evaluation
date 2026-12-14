@@ -778,7 +778,7 @@ with tab_year_select:
         show_fig(fig_cat)
 
     # ---- 위 그래프에서 선택한 용도별 리스트 (용도마다: 연도별 전체량 + 업체 리스트) ----
-    st.markdown("##### 📋 선택한 용도별 업체 리스트 (사용량 많은 순)")
+    st.markdown("##### 📋 선택한 용도별 고객 리스트 (사용량 많은 순)")
     _non_home = ["산업용", "업무용", "영업용", "기타"]
     _sel_use = [c for c in (pick_cat or []) if c in _non_home]
     _sections = [(u_, [u_]) for u_ in _sel_use]
@@ -787,7 +787,7 @@ with tab_year_select:
     if not _sections:
         st.info("위 버튼에서 산업용 · 업무용 · 영업용 · 기타 중 하나 이상을 눌러주세요. (가정용외 합계만 눌러도 전체 순위가 나옵니다)")
     else:
-        _yr = st.radio("업체 리스트 기준 연도", years, index=len(years) - 1, horizontal=True,
+        _yr = st.radio("고객 리스트 기준 연도", years, index=len(years) - 1, horizontal=True,
                        format_func=lambda x: f"{x}년", key="use_rank_year")
 
         def _nonhome(y):
@@ -819,13 +819,17 @@ with tab_year_select:
             if _d.empty:
                 st.info(f"{_yr}년에는 {title} 실적이 없습니다.")
                 return
-            _rk = _d.groupby("시공업체").agg(전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum")).reset_index()
+            _d = _d.copy()
+            _d["고객명"] = _d["고객명"].astype(str)
+            _d["업종"] = _d["자체업종명"].astype(str) if "자체업종명" in _d.columns else ""
+            _rk = (_d.groupby(["고객명", "시공업체"], as_index=False)
+                     .agg(업종=("업종", "first"), 전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum")))
             _rk = _rk.sort_values("사용량", ascending=False).reset_index(drop=True)
             _rk["순위"] = np.arange(1, len(_rk) + 1)
             _rk["비중"] = (_rk["사용량"] / _rk["사용량"].sum() * 100).map(lambda x: f"{x:.1f}%")
             _rk = _rk.rename(columns={"전수": "전수(전)", "사용량": "추정 연간사용량(m³)"})
-            st.caption(f"{_yr}년 {title} · 업체 {len(_rk)}곳")
-            st.dataframe(center_style(_rk[["순위", "시공업체", "전수(전)", "추정 연간사용량(m³)", "비중"]], _hl_top),
+            st.caption(f"{_yr}년 {title} 고객 리스트 · 고객 {len(_rk)}곳 ({int(_rk['전수(전)'].sum()):,}전)")
+            st.dataframe(center_style(_rk[["순위", "고객명", "시공업체", "업종", "전수(전)", "추정 연간사용량(m³)", "비중"]], _hl_top),
                          width="stretch", hide_index=True, height=min(36 * (len(_rk) + 1) + 3, 460),
                          column_config={"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
                                         "전수(전)": num_cfg("전수(전)", "전"),
