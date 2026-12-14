@@ -358,6 +358,12 @@ def count_firms_with_work(df_raw: pd.DataFrame, year: int, exclude_transport: bo
 
 
 @st.cache_data
+def count_meters_all(df_raw: pd.DataFrame, year: int) -> int:
+    """공동주택 제외 신규계량기 수 (수송용 포함) - 보고서 '시공업종별 실적(제1종)' 표에서 공동주택을 뺀 값과 같은 기준"""
+    return int(preprocess(df_raw, year=year, include_apt=False, exclude_transport=False)[1]["신규계량기수"].sum())
+
+
+@st.cache_data
 def load_yearly_dataset(exclude_transport: bool = True):
     data_by_year, years = {}, []
     for year, path0 in YEARLY_FILES.items():
@@ -536,12 +542,13 @@ if prev_year in data_by_year:
     pv = {
         "work": count_firms_with_work(pinfo["raw"], prev_year, excl_transport),
         "elig": int(p_el.shape[0]),
-        "meters": int(p_agg["신규계량기수"].sum()),
+        "meters": count_meters_all(pinfo["raw"], prev_year),
         "usage": float(p_agg["연간사용량합계"].sum()),
         "top": p_el.index[0] if not p_el.empty else "-",
         "top_usage": float(p_el["연간사용량합계"].iloc[0]) if not p_el.empty else 0.0,
     }
-meters_now = int(agg_all["신규계량기수"].sum())
+meters_now = count_meters_all(raw_df_year, global_year)            # 수송용 포함 (보고서 기준)
+n_transport = meters_now - int(agg_all["신규계량기수"].sum())      # 평가에서 제외한 수송용 전수
 top_now = eligible.index[0] if not eligible.empty else "-"
 top_usage_now = float(eligible["연간사용량합계"].iloc[0]) if not eligible.empty else 0.0
 
@@ -570,6 +577,9 @@ kpi_row([
      **({"prev_label": f"{prev_year}년", "prev_value": f"{pv['top']}",
          "delta": delta_html(top_usage_now, pv["top_usage"], "m³")} if pv else {})},
 ])
+
+st.caption(f"※ 신규계량기 {meters_now:,}전 = 제1종 시공실적 − 공동주택(아파트). 수송용 {n_transport:,}전이 포함된 값이며, "
+           f"추정 연간사용량·순위에서는 수송용을 제외합니다.")
 
 tab_year_select, tab_special = st.tabs(
     ["📅 연도별 포상 현황", "🏅 특별포상(산업·영업·업무)"]
