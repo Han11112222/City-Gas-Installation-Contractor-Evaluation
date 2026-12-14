@@ -146,7 +146,7 @@ def style_fig(fig):
                       plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", hoverlabel=dict(font_size=13),
                       legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0))
     fig.update_xaxes(showgrid=False, linecolor="#D5DCEB")
-    fig.update_yaxes(gridcolor="#E9EDF6", zeroline=False)
+    fig.update_yaxes(gridcolor="#E9EDF6", zeroline=False, hoverformat=",.0f")   # 마우스 오버 값도 정수로
     try:
         fig.update_traces(marker_cornerradius=6, selector=dict(type="bar"))
     except Exception:
@@ -213,6 +213,10 @@ def get_month_cols(df: pd.DataFrame) -> List:
 
 
 def center_style(df: pd.DataFrame, highlight_fn=None):
+    df = df.copy()
+    for _c in df.columns:                       # 소수점은 모두 반올림해서 정수로 표시
+        if pd.api.types.is_float_dtype(df[_c]):
+            df[_c] = df[_c].round(0).astype("Int64")
     styler = df.style
     if highlight_fn is not None:
         styler = styler.apply(highlight_fn, axis=1)
@@ -471,7 +475,7 @@ def effort_analysis(df: pd.DataFrame, use: str, company: str, year: int):
     big = gdf[gdf["규모"].isin(["중대형(16등급)", "대형(25등급 이상)"])]
     sents.append(f"③ 16등급 이상 중대형 고객 {int(big['전수'].sum())}전이 사용량의 {big['사용량 비중'].sum()*100:.0f}% 차지")
     sents.append(f"④ 기존주택 개발 {k['기존주택수']:,}전 ({k['기존주택비율']*100:.0f}%) - 참고 지표")
-    sents.append(f"⑤ 월 평균 {k['전수']/12:.1f}전, 최대 월 {int(mon['시공 전수'].max())}전")
+    sents.append(f"⑤ 월 평균 {k['전수']/12:.0f}전, 최대 월 {int(mon['시공 전수'].max())}전")
     out["sents"] = sents
     return out
 
