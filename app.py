@@ -55,14 +55,14 @@ button[data-baseweb="tab"] {font-weight: 600; padding: 10px 14px;}
 .pills {margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px;}
 .pill {background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.28); border-radius: 999px;
        padding: 5px 13px; font-size: .82rem; color: #fff;}
-.kpi-grid {display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 6px 0 18px 0;}
-.kpi {background: #F1F4FB; border-radius: 16px; padding: 18px 20px; color: #1F2A44;
+.kpi-grid {display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin: 0 0 8px 0;}
+.kpi {background: #F1F4FB; border-radius: 16px; padding: 14px 18px; color: #1F2A44;
       border: 1px solid #E3E9F6; transition: transform .15s, box-shadow .15s;}
 .kpi:hover {transform: translateY(-2px); box-shadow: 0 6px 16px rgba(31,42,68,.10);}
 .kpi .lb {font-size: .84rem; opacity: .75; margin-bottom: 6px;}
-.kpi .vl {font-size: 1.85rem; font-weight: 800; line-height: 1.15; letter-spacing: -0.5px;}
-.kpi .vl.txt {font-size: 1.25rem; padding: 6px 0;}
-.kpi .vl small {font-size: .95rem; font-weight: 600; margin-left: 3px; opacity: .8;}
+.kpi .vl {white-space: nowrap; font-size: clamp(1.6rem, 2.15vw, 2.22rem); font-weight: 800; line-height: 1.15; letter-spacing: -0.5px;}
+.kpi .vl.txt {white-space: normal; font-size: clamp(1.1rem, 1.55vw, 1.5rem); padding: 2px 0; word-break: keep-all;}
+.kpi .vl small {font-size: 1.14rem; font-weight: 600; margin-left: 3px; opacity: .8;}
 .kpi .sb {display: inline-block; margin-top: 10px; font-size: .78rem; padding: 3px 10px; border-radius: 999px;
           background: rgba(29,78,181,.10); color: #1D4EB5;}
 .kpi.primary {background: linear-gradient(135deg, #1D4EB5, #2F63D0); color: #fff; border: none;}
@@ -480,24 +480,26 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-excl_transport = st.checkbox("🚛 수송용(CNG 충전소 등) 제외하고 집계 (기본: 제외)", value=True,
-                             help="수송용 대형 수요처 1곳이 순위를 좌우하는 경우를 제외하기 위한 옵션입니다.")
+excl_transport = True   # 수송용(CNG 충전소 등)은 항상 제외하고 집계
 data_by_year, years = load_yearly_dataset(excl_transport)
-uploaded = st.file_uploader("엑셀 파일 업로드 (없으면 기본 파일 사용)", type=["xlsx"])
 
-if not years and uploaded is None:
-    st.error("연도별 데이터 파일을 찾지 못했습니다. app.py와 같은 폴더에 엑셀 파일을 두거나 위에서 업로드하세요.")
-    st.stop()
-
-st.markdown("---")
-sel_col, _ = st.columns([1, 3])
-year_options = years if years else [date.today().year]
-with sel_col:
+with st.sidebar:
+    st.markdown("### ⚙️ 설정")
+    uploaded = st.file_uploader("📂 엑셀 파일 업로드", type=["xlsx"],
+                                help="없으면 저장소의 기본 파일을 사용합니다. '작업1_raw' 시트가 있으면 그 시트를 읽습니다.")
+    year_options = years if years else [date.today().year]
     global_year = st.selectbox("📅 분석 연도 선택", year_options, index=len(year_options) - 1,
                                format_func=lambda x: f"{x}년", key="global_year")
+    st.caption("수송용(CNG 충전소)은 제외하고 집계합니다.")
+
+if not years and uploaded is None:
+    st.error("연도별 데이터 파일을 찾지 못했습니다. app.py와 같은 폴더에 엑셀 파일을 두거나 왼쪽 메뉴에서 업로드하세요.")
+    st.stop()
 
 if uploaded is not None:   # 업로드 파일은 선택한 연도의 데이터로 대체
-    up_raw = pd.read_excel(uploaded)
+    _xl = pd.ExcelFile(uploaded)
+    up_raw = _xl.parse("작업1_raw" if "작업1_raw" in _xl.sheet_names else _xl.sheet_names[0])
+    up_raw.columns = [str(c).replace("\n", " ") if isinstance(c, str) else c for c in up_raw.columns]
     d_, a_, e_, u_, un_, _ = preprocess(up_raw, year=global_year, exclude_transport=excl_transport)
     data_by_year = dict(data_by_year)
     data_by_year[global_year] = {"df_proc": d_, "agg_all": a_, "eligible": e_,
@@ -512,8 +514,6 @@ usage_by_type = global_info["usage_by_type"]
 usage_by_type_nonres = global_info["usage_by_type_nonres"]
 raw_df_year = global_info["raw"]
 month_cols = get_month_cols(df_proc)
-
-st.markdown("---")
 
 total_usage_all = agg_all["연간사용량합계"].sum()
 n_work = count_firms_with_work(raw_df_year, global_year, excl_transport)
@@ -548,11 +548,11 @@ def cmp_kw(key, cur, unit="", fmt=lambda x: f"{x:,.0f}"):
 
 kpi_row([
     {"label": "시공실적 有 업체 (1종)", "value": f"{n_work:,}", "unit": "개", "tone": "primary",
-     "sub": f"공동주택 제외 {agg_all.shape[0]:,}개 (평가 기준)", **cmp_kw("work", n_work, "개")},
+     "sub": f"공동주택 제외 {agg_all.shape[0]:,}개", **cmp_kw("work", n_work, "개")},
     {"label": "포상 기준 충족 업체", "value": f"{eligible.shape[0]:,}", "unit": "개", "tone": "gold",
      "sub": f"충족 비율 {eligible.shape[0] / agg_all.shape[0] * 100 if agg_all.shape[0] else 0:.1f}%",
      **cmp_kw("elig", eligible.shape[0], "개")},
-    {"label": "신규계량기 (공동주택 제외)", "value": f"{meters_now:,}", "unit": "전",
+    {"label": "신규계량기 (아파트 제외)", "value": f"{meters_now:,}", "unit": "전",
      "sub": f"충족 업체 {el_meters:,}전", **cmp_kw("meters", meters_now, "전")},
     {"label": "추정 연간사용량 합계", "value": fmt_int(total_usage_all), "unit": "m³", "tone": "green",
      "sub": f"충족 업체 {el_usage / total_usage_all * 100 if total_usage_all else 0:.1f}%",
@@ -571,12 +571,10 @@ tab_year_select, tab_detail, tab_special, tab_final, tab_yearly = st.tabs(
 # 탭1: 연도별 포상 기준 충족 현황
 # ==================================================
 with tab_year_select:
-    st.subheader(f"📅 {global_year}년 포상 기준 충족 업체 현황")
     selected_year = global_year
     info = data_by_year[selected_year]
     agg_y, elig_y = info["agg_all"], info["eligible"]
 
-    st.markdown("---")
     st.markdown(f"#### 🏆 {selected_year}년 포상 기준 충족 업체 리스트")
     st.caption(f"기준: 신규계량기 **{MIN_METERS}전 이상** & 추정 연간사용량 **{MIN_ANNUAL:,} m³ 이상** (공동주택 제외)")
 
