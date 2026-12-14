@@ -33,7 +33,7 @@ import streamlit as st
 # 기본 설정
 # --------------------------------------------------
 st.set_page_config(
-    page_title="도시가스 신규계량기 사용량 기반 우수 시공업체 평가",
+    page_title="2026년 시공업체 평가",
     layout="wide",
 )
 
@@ -485,7 +485,7 @@ def effort_analysis(df: pd.DataFrame, use: str, company: str, year: int):
 # --------------------------------------------------
 st.markdown(f"""
 <div class="hero">
-  <h1>도시가스 신규계량기 사용량 기반 우수 시공업체 평가</h1>
+  <h1>2026년 시공업체 평가</h1>
   <p>수요개발 신규계량기 사용량 현황 · 당해연도 = 전년 12월 ~ 당해 11월 · 가스시공업 제1종</p>
   <div class="pills">
     <span class="pill">📏 신규계량기 {MIN_METERS}전 이상</span>
