@@ -751,6 +751,26 @@ with tab_year_select:
     st.caption("점선 = 포상 기준(10전, 10만 m³). 연한 노란색 배경(오른쪽 위) = 해당 연도 기준 충족 구역. 노란 점 = 최신 연도 대상 업체, 보라 점 = 23~26년 중 기준을 충족한 적 있는 그 외 업체(같은 업체는 모든 연도에서 같은 색), 회색 = 그 외 업체입니다."
                + (" 🧭 선·화살표는 해당 업체의 연도별 이동 방향(숫자 = 연도)입니다." if path_mode else ""))
 
+    # ── 그래프에 표시된 '기준 충족 업체' 리스트 (그래프 바로 아래) ──
+    _list_label = f"{ref_year}년" if (path_mode or sc_pick.startswith("▶")) else sc_pick
+    _ok = sc_all[(sc_all["연도"] == _list_label) & sc_all["충족"]].sort_values("연간사용량합계", ascending=False).copy()
+    st.markdown(f"##### 📋 {_list_label} 기준 충족 업체 리스트 ({len(_ok)}개)")
+    if len(_ok):
+        _ok_tbl = pd.DataFrame({
+            "순위": range(1, len(_ok) + 1),
+            "시공업체": _ok["시공업체"].values,
+            "구분": _ok["구분"].values,
+            "신규계량기 수(전)": _ok["신규계량기수"].astype(int).values,
+            "추정 연간사용량(m³)": _ok["연간사용량합계"].round(0).astype("int64").values,
+        })
+        def _hl_tgt(row):
+            return (["background-color:#FFF6CC"] * len(row)) if row["구분"] == LBL_T else [""] * len(row)
+        st.dataframe(center_style(_ok_tbl, _hl_tgt), width="stretch", hide_index=True)
+        st.caption(f"노란 배경 = {ref_year}년 대상 업체 / 그 외 = 해당 연도에 기준을 충족한 다른 업체 (사용량 많은 순). "
+                   "연도별 변화·이동 경로 선택 시에는 최신 연도 기준으로 표시됩니다.")
+    else:
+        st.info("해당 연도에 기준을 충족한 업체가 없습니다.")
+
     st.markdown("---")
     st.markdown("#### 🔍 연도별 용도별 사용량 패턴 변화")
     st.caption("버튼을 눌러 비교할 용도를 켜고 끌 수 있습니다. 막대 위 숫자 = 추정 연간사용량(m³) / 괄호 = 전수. (공동주택·수송용 제외, 기타 = 열병합용 등)")
