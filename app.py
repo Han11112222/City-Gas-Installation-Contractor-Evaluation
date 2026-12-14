@@ -641,21 +641,21 @@ with tab_year_select:
         frames.append(t)
     sc_all = pd.concat(frames, ignore_index=True)
     sc_all = sc_all[(sc_all["신규계량기수"] > 0) & (sc_all["연간사용량합계"] > 0)].copy()
-    sc_all["구분"] = np.where((sc_all["신규계량기수"] >= MIN_METERS) & (sc_all["연간사용량합계"] >= MIN_ANNUAL),
-                            "기준 충족", "기준 미달")
-    # 이전 연도에 기준을 충족했다가 이번 연도에 기준 미달이 된 업체 → "충족 후 미달"
-    sc_all = sc_all.sort_values(["시공업체", "연도"]).reset_index(drop=True)
-    _met = (sc_all["구분"] == "기준 충족").astype(int)
-    _ever_before = _met.groupby(sc_all["시공업체"]).cummax().groupby(sc_all["시공업체"]).shift(1).fillna(0).astype(bool)
-    sc_all.loc[(sc_all["구분"] == "기준 미달") & _ever_before, "구분"] = "충족 후 미달"
+    # 색상: 최신 연도(기준 연도) 대상 업체 = 노란색 / 23~26년 중 한 번이라도 기준을 충족한 그 외 업체 = 보라색 / 나머지 = 회색
+    #       (같은 업체는 모든 연도에서 같은 색 → 연도별 이동을 따라가며 볼 수 있음. 해당 연도의 충족 여부는 배경색 구역으로 확인)
+    ref_year = years[-1]
+    _met_any = sc_all[(sc_all["신규계량기수"] >= MIN_METERS) & (sc_all["연간사용량합계"] >= MIN_ANNUAL)]["시공업체"].unique()
+    _targets = set(data_by_year[ref_year]["eligible"].index)
+    LBL_T, LBL_P, LBL_G = f"{ref_year}년 대상 업체", f"기준 충족 이력 업체 ({ref_year}년 제외)", "그 외 업체"
+    sc_all["구분"] = np.where(sc_all["시공업체"].isin(_targets), LBL_T,
+                            np.where(sc_all["시공업체"].isin(_met_any), LBL_P, LBL_G))
     sc_all["연간사용량(m³)"] = sc_all["연간사용량합계"].astype(float)
-    cmap = {"기준 충족": "#FFB300", "충족 후 미달": "#8E44AD", "기준 미달": "#9AA7C2"}
-    cat_ord = {"구분": ["기준 충족", "충족 후 미달", "기준 미달"]}
-    n_drop = sc_all[sc_all["구분"] == "충족 후 미달"].groupby("연도").size().to_dict()
+    cmap = {LBL_T: "#FFB300", LBL_P: "#8E44AD", LBL_G: "#9AA7C2"}
+    cat_ord = {"구분": [LBL_G, LBL_P, LBL_T]}          # 그리는 순서: 회색 → 보라 → 노랑(맨 위)
+    n_grp = sc_all.groupby(["연도", "구분"]).size().unstack(fill_value=0)
     rng_x = [0.7, float(sc_all["신규계량기수"].max()) * 1.5]            # px 로그축 range는 실제 값 단위
     rng_y = [float(sc_all["연간사용량(m³)"].min()) * 0.6, float(sc_all["연간사용량(m³)"].max()) * 1.6]
     path_mode = sc_pick.startswith("🧭")
-    ref_year = years[-1]
     if path_mode:
         targets = data_by_year[ref_year]["eligible"].index.tolist()
         pdf = sc_all[sc_all["시공업체"].isin(targets)].sort_values(["시공업체", "연도"]).copy()
@@ -704,10 +704,12 @@ with tab_year_select:
     n_ok = {f"{y}년": int(data_by_year[y]["eligible"].shape[0]) for y in years}
 
     def _ok_note(label):
+        _p = int(n_grp.loc[label, LBL_P]) if label in n_grp.index and LBL_P in n_grp.columns else 0
+        _t = int(n_grp.loc[label, LBL_T]) if label in n_grp.index and LBL_T in n_grp.columns else 0
         return dict(xref="paper", yref="paper", x=0.985, y=1.0, xanchor="right", yanchor="bottom", showarrow=False,
                     text=f"<b>기준 충족 {n_ok[label]}개 업체</b>"
-                         + (f"<br><span style='font-size:14px;color:#8E44AD'>충족 후 미달 {n_drop[label]}개</span>"
-                            if n_drop.get(label) else ""),
+                         + f"<br><span style='font-size:13px;color:#B26B00'>{ref_year}년 대상 {_t}개</span>"
+                         + (f"<span style='font-size:13px;color:#8E44AD'> · 충족 이력 {_p}개</span>" if _p else ""),
                     font=dict(size=20, color="#B26B00"),
                     bgcolor="rgba(255,179,0,0.14)", bordercolor="#FFB300", borderwidth=1, borderpad=8)
 
@@ -726,7 +728,7 @@ with tab_year_select:
     fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", height=730,
                          margin=dict(l=10, r=10, t=105, b=10),
                          title=dict(y=0.97, yanchor="top"),
-                         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0))
+                         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, traceorder="reversed"))
     if sc_pick.startswith("▶"):   # 재생 속도를 천천히 (프레임 1.8초, 전환 1.0초)
         try:
             for _b in fig_sc.layout.updatemenus[0].buttons:
@@ -736,7 +738,7 @@ with tab_year_select:
         except Exception:
             pass
     show_fig(fig_sc)
-    st.caption("점선 = 포상 기준(10전, 10만 m³). 연한 노란색 배경(오른쪽 위) = 기준 충족 구역, 보라색 점 = 이전 연도에 기준을 충족했다가 이번 연도에 미달이 된 업체입니다."
+    st.caption("점선 = 포상 기준(10전, 10만 m³). 연한 노란색 배경(오른쪽 위) = 해당 연도 기준 충족 구역. 노란 점 = 최신 연도 대상 업체, 보라 점 = 23~26년 중 기준을 충족한 적 있는 그 외 업체(같은 업체는 모든 연도에서 같은 색), 회색 = 그 외 업체입니다."
                + (" 🧭 선·화살표는 해당 업체의 연도별 이동 방향(숫자 = 연도)입니다." if path_mode else ""))
 
     st.markdown("---")
@@ -774,6 +776,44 @@ with tab_year_select:
         fig_cat.update_layout(yaxis_title="연간사용량(m³)", legend_title="", margin=dict(l=10, r=10, t=60, b=10),
                               height=480)
         show_fig(fig_cat)
+
+    # ---- 선택한 가정용 제외 용도의 업체별 순위 (사용량 많은 순) ----
+    st.markdown("##### 📋 선택한 용도의 업체별 순위 (사용량 많은 순)")
+    _non_home = ["산업용", "업무용", "영업용", "기타"]
+    _sel_use = [c for c in (pick_cat or []) if c in _non_home]
+    if pick_cat and "가정용외 합계" in pick_cat and not _sel_use:
+        _sel_use = list(_non_home)                    # 가정용외 합계만 선택 → 모든 가정용외 용도
+    if not _sel_use:
+        st.info("위 버튼에서 산업용 · 업무용 · 영업용 · 기타 중 하나 이상을 눌러주세요. (가정용외 합계만 눌러도 전체 순위가 나옵니다)")
+    else:
+        _yr = st.radio("순위 기준 연도", years, index=len(years) - 1, horizontal=True,
+                       format_func=lambda x: f"{x}년", key="use_rank_year")
+        _df = data_by_year[_yr]["df_proc"]
+        _df = _df[(_df["용도"] != "단독주택") & (_df["용도"] != "공동주택")].copy()
+        _df["구분"] = np.where(_df["용도"].isin(["산업용", "업무용", "영업용"]), _df["용도"], "기타")
+        _df = _df[_df["구분"].isin(_sel_use)]
+        if _df.empty:
+            st.info(f"{_yr}년에는 선택한 용도의 실적이 없습니다.")
+        else:
+            _rk = _df.groupby("시공업체").agg(전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum")).reset_index()
+            for u_ in _sel_use:       # 용도별 사용량 열 (2개 이상 선택했을 때 비교용)
+                _rk[f"{u_}(m³)"] = _rk["시공업체"].map(_df[_df["구분"] == u_].groupby("시공업체")["연간사용량_추정"].sum()).fillna(0)
+            _rk = _rk.sort_values("사용량", ascending=False).reset_index(drop=True)
+            _rk["순위"] = np.arange(1, len(_rk) + 1)
+            _rk["비중"] = (_rk["사용량"] / _rk["사용량"].sum() * 100).map(lambda x: f"{x:.1f}%")
+            _rk = _rk.rename(columns={"전수": "전수(전)", "사용량": "추정 연간사용량(m³)"})
+            _cols = ["순위", "시공업체", "전수(전)", "추정 연간사용량(m³)", "비중"] + ([f"{u_}(m³)" for u_ in _sel_use] if len(_sel_use) > 1 else [])
+            st.caption(f"{_yr}년 · 선택 용도: {', '.join(_sel_use)} · 업체 {len(_rk)}곳 · 합계 {fmt_int(_rk['추정 연간사용량(m³)'].sum())} m³ ({int(_rk['전수(전)'].sum()):,}전)")
+
+            def _hl_top(row):
+                return ["background-color:#FFD700;font-weight:bold"] * len(row) if row["순위"] == 1 else [""] * len(row)
+
+            _cfg = {"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
+                    "전수(전)": num_cfg("전수(전)", "전"), "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)")}
+            for u_ in _sel_use:
+                _cfg[f"{u_}(m³)"] = num_cfg(f"{u_}(m³)")
+            st.dataframe(center_style(_rk[_cols], _hl_top), width="stretch", hide_index=True,
+                         height=min(36 * (len(_rk) + 1) + 3, 500), column_config=_cfg)
 
     st.markdown("---")
     with st.expander(f"📋 {selected_year}년 전체 업체 현황 (포상 기준 미달 포함)", expanded=False):
