@@ -652,7 +652,9 @@ with tab_year_select:
     sc_all["연간사용량(m³)"] = sc_all["연간사용량합계"].astype(float)
     cmap = {LBL_T: "#FFB300", LBL_P: "#8E44AD", LBL_G: "#9AA7C2"}
     cat_ord = {"구분": [LBL_G, LBL_P, LBL_T]}          # 그리는 순서: 회색 → 보라 → 노랑(맨 위)
-    n_grp = sc_all.groupby(["연도", "구분"]).size().unstack(fill_value=0)
+    sc_all["충족"] = (sc_all["신규계량기수"] >= MIN_METERS) & (sc_all["연간사용량합계"] >= MIN_ANNUAL)
+    n_grp = sc_all[sc_all["충족"]].groupby(["연도", "구분"]).size().unstack(fill_value=0)      # 해당 연도에 실제 기준 충족한 업체 구성
+    n_tgt_present = sc_all[sc_all["구분"] == LBL_T].groupby("연도").size().to_dict()          # 해당 연도에 실적이 있는 최신연도 대상 업체 수
     rng_x = [0.7, float(sc_all["신규계량기수"].max()) * 1.5]            # px 로그축 range는 실제 값 단위
     rng_y = [float(sc_all["연간사용량(m³)"].min()) * 0.6, float(sc_all["연간사용량(m³)"].max()) * 1.6]
     path_mode = sc_pick.startswith("🧭")
@@ -706,11 +708,15 @@ with tab_year_select:
     def _ok_note(label):
         _p = int(n_grp.loc[label, LBL_P]) if label in n_grp.index and LBL_P in n_grp.columns else 0
         _t = int(n_grp.loc[label, LBL_T]) if label in n_grp.index and LBL_T in n_grp.columns else 0
+        _g = int(n_grp.loc[label, LBL_G]) if label in n_grp.index and LBL_G in n_grp.columns else 0
+        _abs = len(_targets) - int(n_tgt_present.get(label, 0))
+        _txt = (f"<b>기준 충족 {n_ok[label]}개 업체</b>"
+                f"<br><span style='font-size:13px;color:#B26B00'>{ref_year}년 대상 {_t}개</span>"
+                f"<span style='font-size:13px;color:#8E44AD'> + 그 외 {_p + _g}개</span>")
+        if _abs > 0:
+            _txt += f"<br><span style='font-size:12px;color:#6B7280'>({ref_year}년 대상 {_abs}개는 이 해 실적 없음)</span>"
         return dict(xref="paper", yref="paper", x=0.985, y=1.0, xanchor="right", yanchor="bottom", showarrow=False,
-                    text=f"<b>기준 충족 {n_ok[label]}개 업체</b>"
-                         + f"<br><span style='font-size:13px;color:#B26B00'>{ref_year}년 대상 {_t}개</span>"
-                         + (f"<span style='font-size:13px;color:#8E44AD'> · 충족 이력 {_p}개</span>" if _p else ""),
-                    font=dict(size=20, color="#B26B00"),
+                    text=_txt, font=dict(size=20, color="#B26B00"),
                     bgcolor="rgba(255,179,0,0.14)", bordercolor="#FFB300", borderwidth=1, borderpad=8)
 
     if path_mode:
