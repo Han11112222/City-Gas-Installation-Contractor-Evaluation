@@ -673,7 +673,7 @@ with tab_year_select:
     n_ok = {f"{y}년": int(data_by_year[y]["eligible"].shape[0]) for y in years}
 
     def _ok_note(label):
-        return dict(xref="paper", yref="paper", x=0.985, y=0.965, xanchor="right", yanchor="top", showarrow=False,
+        return dict(xref="paper", yref="paper", x=0.985, y=1.0, xanchor="right", yanchor="bottom", showarrow=False,
                     text=f"<b>기준 충족 {n_ok[label]}개 업체</b>", font=dict(size=20, color="#B26B00"),
                     bgcolor="rgba(255,179,0,0.14)", bordercolor="#FFB300", borderwidth=1, borderpad=8)
 
@@ -689,7 +689,7 @@ with tab_year_select:
                      fillcolor="rgba(255,179,0,0.13)", line=dict(width=0), layer="below")   # 기준 충족 구역 배경
     fig_sc.add_vline(x=MIN_METERS, line_dash="dot", line_color="#E5604D")
     fig_sc.add_hline(y=MIN_ANNUAL, line_dash="dot", line_color="#E5604D")
-    fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", height=585,
+    fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", height=730,
                          margin=dict(l=10, r=10, t=105, b=10),
                          title=dict(y=0.97, yanchor="top"),
                          legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0))
