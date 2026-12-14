@@ -57,8 +57,9 @@ button[data-baseweb="tab"] {font-weight: 600; padding: 10px 14px;}
        padding: 5px 13px; font-size: .82rem; color: #fff;}
 .kpi-grid {display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin: 0 0 8px 0;}
 .kpi {background: #F1F4FB; border-radius: 16px; padding: 14px 18px; color: #1F2A44;
-      border: 1px solid #E3E9F6; transition: transform .15s, box-shadow .15s;}
-.kpi:hover {transform: translateY(-2px); box-shadow: 0 6px 16px rgba(31,42,68,.10);}
+      border: 1px solid #E3E9F6; transition: transform .18s ease, box-shadow .18s ease;}
+.kpi {position: relative; z-index: 1; transform-origin: center center;}
+.kpi:hover {transform: scale(1.3); z-index: 50; box-shadow: 0 14px 32px rgba(31,42,68,.22);}
 .kpi .lb {font-size: .84rem; opacity: .75; margin-bottom: 6px;}
 .kpi .vl {white-space: nowrap; font-size: clamp(1.6rem, 2.15vw, 2.22rem); font-weight: 800; line-height: 1.15; letter-spacing: -0.5px;}
 .kpi .vl.txt {white-space: normal; font-size: clamp(1.1rem, 1.55vw, 1.5rem); padding: 2px 0; word-break: keep-all;}
@@ -563,8 +564,8 @@ kpi_row([
          "delta": delta_html(top_usage_now, pv["top_usage"], "m³")} if pv else {})},
 ])
 
-tab_year_select, tab_detail, tab_special, tab_final, tab_yearly = st.tabs(
-    ["📅 연도별 포상 현황", "업체별 용도 분석", "🏅 특별포상(산업·영업·업무)", "최종분석", "연간분석"]
+tab_year_select, tab_special, tab_final, tab_yearly = st.tabs(
+    ["📅 연도별 포상 현황", "🏅 특별포상(산업·영업·업무)", "최종분석", "연간분석"]
 )
 
 # ==================================================
@@ -604,16 +605,38 @@ with tab_year_select:
         show_fig(fig)
 
     st.markdown("#### 🎯 포상 기준 위치 (전체 업체)")
-    sc = agg_y.reset_index().copy()
-    sc["구분"] = np.where((sc["신규계량기수"] >= MIN_METERS) & (sc["연간사용량합계"] >= MIN_ANNUAL), "기준 충족", "기준 미달")
-    sc["연간사용량(m³)"] = sc["연간사용량합계"].astype(float)
-    fig_sc = px.scatter(sc, x="신규계량기수", y="연간사용량(m³)", color="구분", hover_name="시공업체",
-                        color_discrete_map={"기준 충족": "#FFB300", "기준 미달": "#9AA7C2"}, log_x=True, log_y=True,
-                        labels={"신규계량기수": "신규계량기 수(전, 로그)"})
+    sc_opts = [f"{y}년" for y in years] + (["▶ 연도별 변화"] if len(years) > 1 else [])
+    sc_pick = st.radio("연도", sc_opts, index=years.index(selected_year), horizontal=True,
+                       key="sc_year_pick", label_visibility="collapsed")
+    frames = []
+    for y in years:
+        t = data_by_year[y]["agg_all"].reset_index()[["시공업체", "신규계량기수", "연간사용량합계"]].copy()
+        t["연도"] = f"{y}년"
+        frames.append(t)
+    sc_all = pd.concat(frames, ignore_index=True)
+    sc_all = sc_all[(sc_all["신규계량기수"] > 0) & (sc_all["연간사용량합계"] > 0)].copy()
+    sc_all["구분"] = np.where((sc_all["신규계량기수"] >= MIN_METERS) & (sc_all["연간사용량합계"] >= MIN_ANNUAL),
+                            "기준 충족", "기준 미달")
+    sc_all["연간사용량(m³)"] = sc_all["연간사용량합계"].astype(float)
+    cmap = {"기준 충족": "#FFB300", "기준 미달": "#9AA7C2"}
+    rng_x = [0.7, float(sc_all["신규계량기수"].max()) * 1.5]            # px 로그축 range는 실제 값 단위
+    rng_y = [float(sc_all["연간사용량(m³)"].min()) * 0.6, float(sc_all["연간사용량(m³)"].max()) * 1.6]
+    if sc_pick.startswith("▶"):
+        sc_all = sc_all.sort_values("연도")
+        fig_sc = px.scatter(sc_all, x="신규계량기수", y="연간사용량(m³)", color="구분", hover_name="시공업체",
+                            animation_frame="연도", animation_group="시공업체", color_discrete_map=cmap,
+                            log_x=True, log_y=True, labels={"신규계량기수": "신규계량기 수(전, 로그)"},
+                            range_x=rng_x, range_y=rng_y)
+    else:
+        yr = sc_pick
+        fig_sc = px.scatter(sc_all[sc_all["연도"] == yr], x="신규계량기수", y="연간사용량(m³)", color="구분",
+                            hover_name="시공업체", color_discrete_map=cmap, log_x=True, log_y=True,
+                            labels={"신규계량기수": "신규계량기 수(전, 로그)"}, range_x=rng_x, range_y=rng_y,
+                            title=f"{yr} 포상 기준 위치")
     fig_sc.update_traces(marker=dict(size=11, line=dict(width=1, color="white")))
     fig_sc.add_vline(x=MIN_METERS, line_dash="dot", line_color="#E5604D")
     fig_sc.add_hline(y=MIN_ANNUAL, line_dash="dot", line_color="#E5604D")
-    fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", margin=dict(l=10, r=10, t=30, b=10))
+    fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", margin=dict(l=10, r=10, t=50, b=10))
     show_fig(fig_sc)
     st.caption("점선 = 포상 기준(10전, 10만 m³). 오른쪽 위 영역이 기준 충족 업체입니다.")
 
@@ -657,29 +680,6 @@ with tab_year_select:
 
     st.dataframe(center_style(compare_df, hl_sel_year), width="stretch", hide_index=True)
     st.caption("파란색 행 = 현재 선택된 연도")
-
-# ==================================================
-# 탭4: 업체별 용도 분석
-# ==================================================
-with tab_detail:
-    st.subheader("📌 업체별 용도별 사용 패턴")
-    if eligible.empty:
-        st.info("포상 기준을 만족하는 업체가 없어서 상세 분석 대상이 없습니다.")
-    else:
-        selected_company = st.selectbox("시공업체 선택 (포상 기준 충족 업체 기준)", eligible.index.tolist(), index=0)
-        comp_df = usage_by_type[usage_by_type["시공업체"] == selected_company].copy()
-        comp_df = comp_df.sort_values("연간사용량_추정", ascending=False)
-        comp_df["추정 연간사용량(m³)"] = comp_df["연간사용량_추정"].astype(float)
-        comp_df["전수(전)"] = comp_df["전수"].astype(int)
-        st.markdown(f"**선택한 시공업체 : {selected_company}**")
-        fig2 = px.bar(comp_df, x="용도", y="연간사용량_추정", text="추정 연간사용량(m³)")
-        fig2.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-        fig2.update_layout(xaxis_title="용도", yaxis_title="추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-        show_fig(fig2)
-        st.dataframe(center_style(comp_df[["용도", "추정 연간사용량(m³)", "전수(전)"]]),
-                     width="stretch", hide_index=True,
-                     column_config={"추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)"),
-                                    "전수(전)": num_cfg("전수(전)", "전")})
 
 # ==================================================
 # 탭5: 특별포상 (산업용 · 영업용 · 업무용)
