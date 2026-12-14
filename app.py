@@ -567,8 +567,8 @@ kpi_row([
          "delta": delta_html(top_usage_now, pv["top_usage"], "m³")} if pv else {})},
 ])
 
-tab_year_select, tab_special, tab_final, tab_yearly = st.tabs(
-    ["📅 연도별 포상 현황", "🏅 특별포상(산업·영업·업무)", "최종분석", "연간분석"]
+tab_year_select, tab_special = st.tabs(
+    ["📅 연도별 포상 현황", "🏅 특별포상(산업·영업·업무)"]
 )
 
 # ==================================================
@@ -646,6 +646,19 @@ with tab_year_select:
                             labels={"신규계량기수": "신규계량기 수(전, 로그)"}, range_x=rng_x, range_y=rng_y,
                             title=f"{yr} 포상 기준 위치")
     fig_sc.update_traces(marker=dict(size=11, line=dict(width=1, color="white")))
+    n_ok = {f"{y}년": int(data_by_year[y]["eligible"].shape[0]) for y in years}
+
+    def _ok_note(label):
+        return dict(xref="paper", yref="paper", x=0.985, y=0.965, xanchor="right", yanchor="top", showarrow=False,
+                    text=f"<b>기준 충족 {n_ok[label]}개 업체</b>", font=dict(size=20, color="#B26B00"),
+                    bgcolor="rgba(255,179,0,0.14)", bordercolor="#FFB300", borderwidth=1, borderpad=8)
+
+    if sc_pick.startswith("▶"):
+        fig_sc.update_layout(annotations=[_ok_note(f"{years[0]}년")])
+        for _f in fig_sc.frames:
+            _f.layout = dict(annotations=[_ok_note(_f.name)])
+    else:
+        fig_sc.update_layout(annotations=[_ok_note(sc_pick)])
     fig_sc.add_vline(x=MIN_METERS, line_dash="dot", line_color="#E5604D")
     fig_sc.add_hline(y=MIN_ANNUAL, line_dash="dot", line_color="#E5604D")
     fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", height=585,
@@ -662,6 +675,37 @@ with tab_year_select:
             pass
     show_fig(fig_sc)
     st.caption("점선 = 포상 기준(10전, 10만 m³). 오른쪽 위 영역이 기준 충족 업체입니다.")
+
+    st.markdown("---")
+    st.markdown("#### 🔍 연도별 용도별 사용량 패턴 변화")
+    st.caption("버튼을 눌러 비교할 용도를 켜고 끌 수 있습니다. (공동주택·수송용 제외, 기타 = 열병합용 등)")
+    cat_rows = []
+    for y in years:
+        df_y = data_by_year[y]["df_proc"]
+        dh = df_y[df_y["용도"] == "단독주택"]
+        dnr = df_y[(df_y["용도"] != "단독주택") & (df_y["용도"] != "공동주택")]
+        vals = {"가정용(공동주택 제외)": dh["연간사용량_추정"].sum(), "가정용외 합계": dnr["연간사용량_추정"].sum()}
+        for u in ["산업용", "업무용", "영업용"]:
+            vals[u] = dnr.loc[dnr["용도"] == u, "연간사용량_추정"].sum()
+        vals["기타"] = dnr.loc[~dnr["용도"].isin(["산업용", "업무용", "영업용"]), "연간사용량_추정"].sum()
+        for k_, v_ in vals.items():
+            cat_rows.append({"연도": f"{y}년", "구분": k_, "연간사용량(m³)": float(v_)})
+    cat_df = pd.DataFrame(cat_rows)
+    cat_order = ["가정용(공동주택 제외)", "가정용외 합계", "산업용", "업무용", "영업용", "기타"]
+    cat_color = {"가정용(공동주택 제외)": "#0066CC", "가정용외 합계": "#86C8FF", "산업용": "#E5604D",
+                 "업무용": "#2BA675", "영업용": "#FFB300", "기타": "#8A94A8"}
+    pick_cat = st.pills("비교할 용도", cat_order, selection_mode="multi",
+                        default=["가정용(공동주택 제외)", "가정용외 합계"], key="cat_pills")
+    if not pick_cat:
+        st.info("비교할 용도 버튼을 하나 이상 눌러주세요.")
+    else:
+        cdf = cat_df[cat_df["구분"].isin(pick_cat)]
+        fig_cat = px.bar(cdf, x="연도", y="연간사용량(m³)", color="구분", barmode="group", text="연간사용량(m³)",
+                         category_orders={"구분": [c for c in cat_order if c in pick_cat]}, color_discrete_map=cat_color)
+        fig_cat.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
+        fig_cat.update_layout(yaxis_title="연간사용량(m³)", legend_title="", margin=dict(l=10, r=10, t=60, b=10),
+                              height=480)
+        show_fig(fig_cat)
 
     st.markdown("---")
     with st.expander(f"📋 {selected_year}년 전체 업체 현황 (포상 기준 미달 포함)", expanded=False):
@@ -839,166 +883,3 @@ with tab_special:
                 st.dataframe(center_style(fr), width="stretch", hide_index=True,
                              column_config={"연간사용량(m³)": num_cfg("연간사용량(m³)")})
                 st.caption("※ 고객명 키워드로 분류한 결과입니다(비케이알=버거킹 운영사로 합산). 위 입력칸으로 브랜드를 추가하면 바로 반영됩니다.")
-
-# ==================================================
-# 탭6: 최종분석
-# ==================================================
-with tab_final:
-    st.subheader("※ 최종분석 - 종합점수 기반 포상 추천")
-    st.markdown(f"""
-- 팀별평가표 「종합」시트의 **경영일반 · 수요개발관리 · 품질관리 · 감점** 최종 점수를 연도별로 내장했습니다. (표에서 직접 수정 가능, 수정값은 연도별로 유지)
-- 2-3항목(기존주택 개발수)은 `수요개발관리` 점수에 반영되어 있어 **총점 기준 순위**만 사용합니다.
-- **우수업체** = 총점 1위 & {AWARD_MIN_SCORE}점 이상 / **특별포상** = 영업용 순위에서 우수업체를 제외한 최상위(포상 기준 충족 업체).
-""")
-    preset = EVAL_FINAL.get(global_year)
-    if preset:
-        base = pd.DataFrame(preset, columns=["업체", "경영일반", "수요개발관리", "품질관리", "감점"])
-    else:
-        base = pd.DataFrame({"업체": eligible.index.tolist(), "경영일반": 0.0, "수요개발관리": 0.0, "품질관리": 0.0, "감점": 0.0})
-        st.info(f"{global_year}년 최종 점수가 내장되어 있지 않아 0으로 시작합니다. 점수를 입력하세요.")
-    edited = st.data_editor(base, width="stretch", hide_index=True, num_rows="dynamic",
-                            key=f"eval_{global_year}_{'x' if excl_transport else 'i'}")
-    ev = edited.copy()
-    for c in ["경영일반", "수요개발관리", "품질관리", "감점"]:
-        ev[c] = pd.to_numeric(ev[c], errors="coerce").fillna(0)
-    ev["총점"] = ev["경영일반"] + ev["수요개발관리"] + ev["품질관리"] - ev["감점"]
-    ev["순위"] = ev["총점"].rank(method="min", ascending=False).astype(int)
-    ev = ev.sort_values(["순위", "업체"]).reset_index(drop=True)
-    ev["포상"] = np.where((ev["순위"] == 1) & (ev["총점"] >= AWARD_MIN_SCORE), "우수업체 포상", "")
-    best = ev.loc[ev["포상"] != "", "업체"].tolist()
-
-    rk_sp = special_rank(df_proc, "영업용")
-    cand = rk_sp[rk_sp["시공업체"].isin(eligible.index) & ~rk_sp["시공업체"].isin(best)]
-    sp_first = cand["시공업체"].iloc[0] if not cand.empty else None
-    if sp_first:
-        m = ev["업체"] == sp_first
-        ev.loc[m, "포상"] = ev.loc[m, "포상"].map(lambda x: (x + " + " if x else "") + "영업용 특별포상")
-
-    def hl_awards(row):
-        return ["background-color:#FFF4CC"] * len(row) if row["포상"] else [""] * len(row)
-
-    st.dataframe(center_style(ev[["순위", "업체", "경영일반", "수요개발관리", "품질관리", "감점", "총점", "포상"]], hl_awards),
-                 width="stretch", hide_index=True)
-    msg = []
-    if best:
-        msg.append(f"우수업체: **{', '.join(best)}**")
-    elif not ev.empty:
-        msg.append(f"총점 1위가 {AWARD_MIN_SCORE}점 미만이라 우수업체 시상 기준 미충족")
-    if sp_first:
-        msg.append(f"영업용 특별포상: **{sp_first}**")
-    st.caption("- 노란색 행이 포상 대상. " + " / ".join(msg) +
-               f" (수송용 {'제외' if excl_transport else '포함'} 기준, 영업용 순위는 탭5 기준)")
-    if len(ev) and (ev["순위"] == 1).sum() > 1:
-        st.warning("총점 1위가 동점입니다. 동점 처리 기준을 확인하세요.")
-
-# ==================================================
-# 탭7: 연간분석
-# ==================================================
-with tab_yearly:
-    st.subheader("📆 연간 추이 분석")
-    data_by_year_t6, years_t6 = data_by_year, years
-    if not years_t6:
-        st.info("연간 분석에 사용할 연도별 파일을 찾지 못했습니다.")
-    else:
-        st.markdown(f"- 분석 대상 연도: **{', '.join(map(str, years_t6))}년**  (모든 연도에 동일한 2026 추정 로직 적용)")
-        sub1, sub2, sub3, sub4 = st.tabs(["연도별 포상대상 현황", "연도별 용도 패턴", "업체별 연간 실적 추이", "연도별 Top-N 업체"])
-
-        with sub1:
-            st.markdown("#### 🏆 연도별 포상 기준 충족 현황")
-            rows = []
-            for y in years_t6:
-                a, e = data_by_year_t6[y]["agg_all"], data_by_year_t6[y]["eligible"]
-                rows.append({"연도": y, "전체 시공업체 수(1종)": a.shape[0], "포상 기준 충족 업체 수": e.shape[0],
-                             "포상 기준 충족 비율(%)": e.shape[0] / a.shape[0] * 100 if a.shape[0] > 0 else 0,
-                             "전체 신규계량기 수(전)": a["신규계량기수"].sum(), "추정 연간사용량 합계(m³)": a["연간사용량합계"].sum()})
-            ys = pd.DataFrame(rows)
-            disp = ys.copy()
-            disp["포상 기준 충족 비율(%)"] = disp["포상 기준 충족 비율(%)"].map(lambda x: f"{x:.1f}%")
-            st.dataframe(center_style(disp), width="stretch", hide_index=True,
-                         column_config={"연도": st.column_config.NumberColumn("연도", format="%d"),
-                                        "전체 신규계량기 수(전)": num_cfg("전체 신규계량기 수(전)", "전"),
-                                        "추정 연간사용량 합계(m³)": num_cfg("추정 연간사용량 합계(m³)")})
-            fig_l1 = px.line(ys, x="연도", y=["전체 시공업체 수(1종)", "포상 기준 충족 업체 수"], markers=True)
-            fig_l1.update_layout(yaxis_title="업체 수(개)", legend_title="구분", margin=dict(l=10, r=10, t=40, b=10))
-            show_fig(fig_l1)
-            fig_l2 = px.line(ys, x="연도", y="포상 기준 충족 비율(%)", markers=True)
-            fig_l2.update_layout(yaxis_title="포상 기준 충족 비율(%)", margin=dict(l=10, r=10, t=40, b=10))
-            show_fig(fig_l2)
-
-        with sub2:
-            st.markdown("#### 🔍 연도별 용도별 사용량 패턴 변화")
-            rows_cat, rows_type = [], []
-            for y in years_t6:
-                df_y = data_by_year_t6[y]["df_proc"]
-                dh = df_y[df_y["용도"] == "단독주택"]
-                dnr = df_y[(df_y["용도"] != "단독주택") & (df_y["용도"] != "공동주택")]
-                rows_cat += [{"연도": y, "대분류": "가정용(공동주택 제외)", "연간사용량(m³)": dh["연간사용량_추정"].sum()},
-                             {"연도": y, "대분류": "가정용외", "연간사용량(m³)": dnr["연간사용량_추정"].sum()}]
-                ut = dnr.groupby("용도")["연간사용량_추정"].sum().reset_index()
-                ut["연도"] = y
-                rows_type.append(ut)
-            cat_df = pd.DataFrame(rows_cat)
-            fig_cat = px.bar(cat_df, x="연도", y="연간사용량(m³)", color="대분류", barmode="group", text="연간사용량(m³)")
-            fig_cat.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-            fig_cat.update_layout(yaxis_title="연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            show_fig(fig_cat)
-
-            type_df = pd.concat(rows_type, ignore_index=True) if rows_type else None
-            st.markdown("---")
-            st.markdown("##### 📎 가정용외 세부 용도별 추세")
-            if type_df is None or type_df.empty:
-                st.info("가정용외 세부 용도 데이터가 없습니다.")
-            else:
-                top_types = type_df.groupby("용도")["연간사용량_추정"].sum().sort_values(ascending=False).head(10).index.tolist()
-                sel_types = st.multiselect("비교할 용도 선택", top_types, default=top_types[:3])
-                if sel_types:
-                    fig_ty = px.line(type_df[type_df["용도"].isin(sel_types)], x="연도", y="연간사용량_추정", color="용도", markers=True)
-                    fig_ty.update_layout(yaxis_title="연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-                    show_fig(fig_ty)
-
-        with sub3:
-            st.markdown("#### 🏗 업체별 연간 실적 추이")
-            comp_set = set()
-            for y in years_t6:
-                comp_set.update(data_by_year_t6[y]["agg_all"].index.tolist())
-            sel_comp = st.selectbox("시공업체 선택", sorted(comp_set))
-            rows_comp = []
-            for y in years_t6:
-                a = data_by_year_t6[y]["agg_all"]
-                if sel_comp in a.index:
-                    r = a.loc[sel_comp]
-                    rows_comp.append({"연도": y, "신규계량기 수(전)": r["신규계량기수"], "추정 연간사용량 합계(m³)": r["연간사용량합계"]})
-                else:
-                    rows_comp.append({"연도": y, "신규계량기 수(전)": 0, "추정 연간사용량 합계(m³)": 0})
-            ct = pd.DataFrame(rows_comp)
-            ca, cb = st.columns(2)
-            with ca:
-                fig_m2 = px.line(ct, x="연도", y="신규계량기 수(전)", markers=True)
-                fig_m2.update_layout(yaxis_title="신규계량기 수(전)", margin=dict(l=10, r=10, t=40, b=10))
-                show_fig(fig_m2)
-            with cb:
-                fig_u = px.line(ct, x="연도", y="추정 연간사용량 합계(m³)", markers=True)
-                fig_u.update_layout(yaxis_title="추정 연간사용량 합계(m³)", margin=dict(l=10, r=10, t=40, b=10))
-                show_fig(fig_u)
-            st.dataframe(center_style(ct), width="stretch", hide_index=True,
-                         column_config={"연도": st.column_config.NumberColumn("연도", format="%d"),
-                                        "신규계량기 수(전)": num_cfg("신규계량기 수(전)", "전"),
-                                        "추정 연간사용량 합계(m³)": num_cfg("추정 연간사용량 합계(m³)")})
-
-        with sub4:
-            st.markdown("#### 🌟 연도별 Top-N 포상 후보 비교")
-            year_sel = st.selectbox("연도 선택", years_t6, index=len(years_t6) - 1)
-            top_n = st.slider("Top-N 범위 선택", min_value=3, max_value=15, value=10)
-            ay = data_by_year_t6[year_sel]["agg_all"].copy().sort_values("연간사용량합계", ascending=False).head(top_n).reset_index()
-            ay["추정 연간사용량 합계(m³)"] = ay["연간사용량합계"].astype(float)
-            ay["신규계량기 수(전)"] = ay["신규계량기수"].astype(int)
-            ay["순위"] = np.arange(1, len(ay) + 1)
-            st.dataframe(center_style(ay[["순위", "시공업체", "신규계량기 수(전)", "추정 연간사용량 합계(m³)"]]),
-                         width="stretch", hide_index=True,
-                         column_config={"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
-                                        "신규계량기 수(전)": num_cfg("신규계량기 수(전)", "전"),
-                                        "추정 연간사용량 합계(m³)": num_cfg("추정 연간사용량 합계(m³)")})
-            fig_top = px.bar(ay, x="시공업체", y="연간사용량합계", text="추정 연간사용량 합계(m³)")
-            fig_top.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-            fig_top.update_layout(xaxis_title="시공업체", yaxis_title="추정 연간사용량 합계(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            show_fig(fig_top)
