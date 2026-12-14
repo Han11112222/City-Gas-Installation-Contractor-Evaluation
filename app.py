@@ -87,6 +87,7 @@ button[data-baseweb="tab"] {font-weight: 600; padding: 10px 14px;}
 .rank-table td.l {text-align: left;}
 .rank-table td.c {text-align: center;}
 .rank-table tr.first td {background: #FFD700; font-weight: 700;}
+.rank-table tr.special td {background: #FFF6CC; font-weight: 600;}
 .section-title {font-size: 1.15rem; font-weight: 700; margin: 22px 0 6px 0;}
 </style>
 """, unsafe_allow_html=True)
@@ -133,7 +134,9 @@ def rank_table(df: pd.DataFrame, left_cols=("시공업체",), center_cols=("순�
             if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
                 v = f"{v:,.0f}"
             tds.append(f"<td class='{cls}'>{_h.escape(str(v))}</td>")
-        rows.append(f"<tr class='{'first' if i == 0 else ''}'>{''.join(tds)}</tr>")
+        _note = str(dict(zip(df.columns, r)).get("비고", ""))
+        _cls = "first" if i == 0 else ("special" if "특별상" in _note else "")
+        rows.append(f"<tr class='{_cls}'>{''.join(tds)}</tr>")
     st.markdown(f"<table class='rank-table'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
                 unsafe_allow_html=True)
 
@@ -600,7 +603,7 @@ with tab_year_select:
 
         disp_cols = ["순위", "시공업체", "신규계량기 수(전)", "추정 연간사용량(m³)", "계량기당 평균(m³/전)", "기존주택 개발수(전)", "비고"]
         rank_table(elig_disp[disp_cols], left_cols=("시공업체", "비고"))
-        st.caption("노란색 = 1위")
+        st.caption("진한 노란색 = 1위 / 연한 노란색 = 특별상")
 
         st.markdown("---")
         st.markdown(f"#### 📊 {selected_year}년 포상 기준 충족 업체 사용량 비교")
@@ -645,7 +648,18 @@ with tab_year_select:
     fig_sc.update_traces(marker=dict(size=11, line=dict(width=1, color="white")))
     fig_sc.add_vline(x=MIN_METERS, line_dash="dot", line_color="#E5604D")
     fig_sc.add_hline(y=MIN_ANNUAL, line_dash="dot", line_color="#E5604D")
-    fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", margin=dict(l=10, r=10, t=50, b=10))
+    fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", height=585,
+                         margin=dict(l=10, r=10, t=105, b=10),
+                         title=dict(y=0.97, yanchor="top"),
+                         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0))
+    if sc_pick.startswith("▶"):   # 재생 속도를 천천히 (프레임 1.8초, 전환 1.0초)
+        try:
+            for _b in fig_sc.layout.updatemenus[0].buttons:
+                if _b.args[1] and _b.args[1].get("frame", {}).get("duration", 0) > 0:   # 재생 버튼
+                    _b.args[1]["frame"]["duration"] = 1800
+                    _b.args[1]["transition"]["duration"] = 1000
+        except Exception:
+            pass
     show_fig(fig_sc)
     st.caption("점선 = 포상 기준(10전, 10만 m³). 오른쪽 위 영역이 기준 충족 업체입니다.")
 
