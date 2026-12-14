@@ -37,6 +37,74 @@ st.set_page_config(
     layout="wide",
 )
 
+# --------------------------------------------------
+# 디자인 (카드형 KPI, 차트 공통 스타일)
+# --------------------------------------------------
+PALETTE = ["#1D4EB5", "#FFB300", "#16A394", "#E5604D", "#8A63D2", "#5B6B8C"]
+
+st.markdown("""
+<style>
+.block-container {padding-top: 2.2rem; max-width: 1400px;}
+h1 {font-weight: 800 !important; letter-spacing: -0.5px;}
+h2, h3, h4 {font-weight: 700 !important; letter-spacing: -0.3px;}
+button[data-baseweb="tab"] {font-weight: 600; padding: 10px 14px;}
+.hero {background: linear-gradient(135deg, #1D4EB5 0%, #3B73E0 100%); color: #fff; border-radius: 20px;
+       padding: 26px 30px; margin: 4px 0 18px 0; box-shadow: 0 8px 24px rgba(29,78,181,.18);}
+.hero h1 {color: #fff !important; font-size: 1.9rem; margin: 0 0 6px 0; padding: 0;}
+.hero p {margin: 0; opacity: .88; font-size: .95rem;}
+.pills {margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px;}
+.pill {background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.28); border-radius: 999px;
+       padding: 5px 13px; font-size: .82rem; color: #fff;}
+.kpi-grid {display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 6px 0 18px 0;}
+.kpi {background: #F1F4FB; border-radius: 16px; padding: 18px 20px; color: #1F2A44;
+      border: 1px solid #E3E9F6; transition: transform .15s, box-shadow .15s;}
+.kpi:hover {transform: translateY(-2px); box-shadow: 0 6px 16px rgba(31,42,68,.10);}
+.kpi .lb {font-size: .84rem; opacity: .75; margin-bottom: 6px;}
+.kpi .vl {font-size: 1.85rem; font-weight: 800; line-height: 1.15; letter-spacing: -0.5px;}
+.kpi .vl.txt {font-size: 1.25rem; padding: 6px 0;}
+.kpi .vl small {font-size: .95rem; font-weight: 600; margin-left: 3px; opacity: .8;}
+.kpi .sb {display: inline-block; margin-top: 10px; font-size: .78rem; padding: 3px 10px; border-radius: 999px;
+          background: rgba(29,78,181,.10); color: #1D4EB5;}
+.kpi.primary {background: linear-gradient(135deg, #1D4EB5, #2F63D0); color: #fff; border: none;}
+.kpi.primary .sb {background: rgba(255,255,255,.2); color: #fff;}
+.kpi.gold {background: #FFF6DD; border-color: #FFE3A0;}
+.kpi.gold .sb {background: rgba(255,179,0,.2); color: #9A6A00;}
+.kpi.green {background: #E9F8F5; border-color: #C5EDE6;}
+.kpi.green .sb {background: rgba(22,163,148,.15); color: #0E7A6E;}
+.section-title {font-size: 1.15rem; font-weight: 700; margin: 22px 0 6px 0;}
+</style>
+""", unsafe_allow_html=True)
+
+
+def kpi_row(cards):
+    """cards: [{label, value, unit, sub, tone}] → 박스형 KPI 한 줄 (tone: primary/gold/green/없음)"""
+    html = ['<div class="kpi-grid">']
+    for c in cards:
+        unit = f"<small>{c['unit']}</small>" if c.get("unit") else ""
+        sub = f"<div class='sb'>{c['sub']}</div>" if c.get("sub") else ""
+        html.append(f"<div class='kpi {c.get('tone', '')}'><div class='lb'>{c['label']}</div>"
+                    f"<div class='vl{'' if str(c['value']).replace(',', '').replace('.', '').isdigit() else ' txt'}'>{c['value']}{unit}</div>{sub}</div>")
+    html.append("</div>")
+    st.markdown("".join(html), unsafe_allow_html=True)
+
+
+def style_fig(fig):
+    fig.update_layout(template="plotly_white", colorway=PALETTE, font=dict(family="Pretendard, Noto Sans KR, sans-serif", size=13),
+                      plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", hoverlabel=dict(font_size=13),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0))
+    fig.update_xaxes(showgrid=False, linecolor="#D5DCEB")
+    fig.update_yaxes(gridcolor="#E9EDF6", zeroline=False)
+    try:
+        fig.update_traces(marker_cornerradius=6, selector=dict(type="bar"))
+    except Exception:
+        pass
+    return fig
+
+
+def show_fig(fig):
+    st.plotly_chart(style_fig(fig), width="stretch")
+
+
 BASE_DIR = Path(__file__).parent
 
 # 연도별 파일 (연도 = 해당 연도 11월까지의 실적 파일, 없는 연도는 자동으로 건너뜀)
@@ -349,13 +417,19 @@ def effort_analysis(df: pd.DataFrame, use: str, company: str, year: int):
 # --------------------------------------------------
 # 메인 타이틀
 # --------------------------------------------------
-st.title("도시가스 신규계량기 사용량 기반 우수 시공업체 평가")
 st.markdown(f"""
-- **대상 데이터** : 수요개발 신규계량기 사용량 현황(엑셀) / 당해연도 = 전년 12월 ~ 당해 11월
-- **분석 대상 시공업체** : 가스시공업 **제1종** 시공업체
-- **포상 기본 전제** : 신규계량기 **{MIN_METERS}전 이상** & 추정 연간사용량 합계 **{MIN_ANNUAL:,} m³ 이상** (공동주택 제외)
-- **사용량 추정** : 주택용 = 주택형태별 평균사용량('23~'25, 취사+난방) × 12 / 기타용도 = 기록된 월 평균 × 12
-""")
+<div class="hero">
+  <h1>도시가스 신규계량기 사용량 기반 우수 시공업체 평가</h1>
+  <p>수요개발 신규계량기 사용량 현황 · 당해연도 = 전년 12월 ~ 당해 11월 · 가스시공업 제1종</p>
+  <div class="pills">
+    <span class="pill">📏 신규계량기 {MIN_METERS}전 이상</span>
+    <span class="pill">🔥 연간사용량 {MIN_ANNUAL:,} m³ 이상</span>
+    <span class="pill">🏢 공동주택 제외</span>
+    <span class="pill">🏠 주택용 = 형태별 평균 × 12</span>
+    <span class="pill">🏭 기타용도 = 기록월 평균 × 12</span>
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
 excl_transport = st.checkbox("🚛 수송용(CNG 충전소 등) 제외하고 집계 (기본: 제외)", value=True,
                              help="수송용 대형 수요처 1곳이 순위를 좌우하는 경우를 제외하기 위한 옵션입니다.")
@@ -393,12 +467,21 @@ month_cols = get_month_cols(df_proc)
 st.markdown("---")
 
 total_usage_all = agg_all["연간사용량합계"].sum()
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("시공실적 有 업체 수 (1종)", f"{count_firms_with_work(raw_df_year, global_year, excl_transport):,} 개",
-          help=f"공동주택(아파트) 시공 업체 포함. 공동주택 제외 시 {agg_all.shape[0]:,}개 (포상 평가 기준)")
-c2.metric("포상 기준 충족 업체 수", f"{eligible.shape[0]:,} 개")
-c3.metric("전체 신규계량기 수 (공동주택 제외)", f"{int(agg_all['신규계량기수'].sum()):,} 전")
-c4.metric("추정 연간사용량 합계", f"{fmt_int(total_usage_all)} m³")
+n_work = count_firms_with_work(raw_df_year, global_year, excl_transport)
+el_meters = int(eligible["신규계량기수"].sum()) if not eligible.empty else 0
+el_usage = eligible["연간사용량합계"].sum() if not eligible.empty else 0
+kpi_row([
+    {"label": "시공실적 有 업체 (1종)", "value": f"{n_work:,}", "unit": "개", "tone": "primary",
+     "sub": f"공동주택 제외 {agg_all.shape[0]:,}개 (평가 기준)"},
+    {"label": "포상 기준 충족 업체", "value": f"{eligible.shape[0]:,}", "unit": "개", "tone": "gold",
+     "sub": f"충족 비율 {eligible.shape[0] / agg_all.shape[0] * 100 if agg_all.shape[0] else 0:.1f}%"},
+    {"label": "신규계량기 (공동주택 제외)", "value": f"{int(agg_all['신규계량기수'].sum()):,}", "unit": "전",
+     "sub": f"충족 업체 {el_meters:,}전"},
+    {"label": "추정 연간사용량 합계", "value": fmt_int(total_usage_all), "unit": "m³", "tone": "green",
+     "sub": f"충족 업체 {el_usage / total_usage_all * 100 if total_usage_all else 0:.1f}%"},
+    {"label": "사용량 1위 (충족 업체)", "value": eligible.index[0] if not eligible.empty else "-",
+     "sub": f"{fmt_int(eligible['연간사용량합계'].iloc[0])} m³" if not eligible.empty else ""},
+])
 
 tab_year_select, tab_rank, tab_type, tab_detail, tab_special, tab_final, tab_yearly = st.tabs(
     ["📅 연도별 포상 현황", "업체별 순위", "용도별 분석", "업체별 용도 분석",
@@ -413,15 +496,6 @@ with tab_year_select:
     selected_year = global_year
     info = data_by_year[selected_year]
     agg_y, elig_y = info["agg_all"], info["eligible"]
-
-    st.markdown(f"### {selected_year}년 포상 현황")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("시공실적 有 업체 수 (1종)", f"{count_firms_with_work(info['raw'], selected_year, excl_transport):,} 개",
-              help=f"공동주택(아파트) 시공 업체 포함. 공동주택 제외 시 {agg_y.shape[0]:,}개 (포상 평가 기준)")
-    k2.metric("포상 기준 충족 업체 수", f"{elig_y.shape[0]:,} 개",
-              help=f"신규계량기 {MIN_METERS}전 이상 & 연간사용량 {MIN_ANNUAL:,} m³ 이상")
-    k3.metric("전체 신규계량기 수 (공동주택 제외)", f"{int(agg_y['신규계량기수'].sum()):,} 전")
-    k4.metric("추정 연간사용량 합계", f"{fmt_int(agg_y['연간사용량합계'].sum())} m³")
 
     st.markdown("---")
     st.markdown(f"#### 🏆 {selected_year}년 포상 기준 충족 업체 리스트")
@@ -462,10 +536,28 @@ with tab_year_select:
 
         st.markdown("---")
         st.markdown(f"#### 📊 {selected_year}년 포상 기준 충족 업체 사용량 비교")
-        fig = px.bar(elig_disp, x="시공업체", y="추정 연간사용량(m³)", text="추정 연간사용량(m³)")
+        elig_disp["구분"] = np.where(elig_disp["순위"] == 1, "1위", "기준 충족")
+        fig = px.bar(elig_disp, x="시공업체", y="추정 연간사용량(m³)", text="추정 연간사용량(m³)", color="구분",
+                     color_discrete_map={"1위": "#FFB300", "기준 충족": "#1D4EB5"})
         fig.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-        fig.update_layout(xaxis_title="시공업체", yaxis_title="추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-        st.plotly_chart(fig, width="stretch")
+        fig.add_hline(y=MIN_ANNUAL, line_dash="dot", line_color="#E5604D",
+                      annotation_text=f"기준 {MIN_ANNUAL:,} m³", annotation_position="top left")
+        fig.update_layout(xaxis_title="", yaxis_title="추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
+        show_fig(fig)
+
+    st.markdown("#### 🎯 포상 기준 위치 (전체 업체)")
+    sc = agg_y.reset_index().copy()
+    sc["구분"] = np.where((sc["신규계량기수"] >= MIN_METERS) & (sc["연간사용량합계"] >= MIN_ANNUAL), "기준 충족", "기준 미달")
+    sc["연간사용량(m³)"] = sc["연간사용량합계"].astype(float)
+    fig_sc = px.scatter(sc, x="신규계량기수", y="연간사용량(m³)", color="구분", hover_name="시공업체",
+                        color_discrete_map={"기준 충족": "#FFB300", "기준 미달": "#9AA7C2"}, log_x=True, log_y=True,
+                        labels={"신규계량기수": "신규계량기 수(전, 로그)"})
+    fig_sc.update_traces(marker=dict(size=11, line=dict(width=1, color="white")))
+    fig_sc.add_vline(x=MIN_METERS, line_dash="dot", line_color="#E5604D")
+    fig_sc.add_hline(y=MIN_ANNUAL, line_dash="dot", line_color="#E5604D")
+    fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", margin=dict(l=10, r=10, t=30, b=10))
+    show_fig(fig_sc)
+    st.caption("점선 = 포상 기준(10전, 10만 m³). 오른쪽 위 영역이 기준 충족 업체입니다.")
 
     st.markdown("---")
     with st.expander(f"📋 {selected_year}년 전체 업체 현황 (포상 기준 미달 포함)", expanded=False):
@@ -525,8 +617,12 @@ with tab_rank:
         total_rank_usage = agg_rank["연간사용량합계"].sum()
         top10_rank_share = (agg_rank.sort_values("연간사용량합계", ascending=False)["연간사용량합계"].head(10).sum()
                             / total_rank_usage if total_rank_usage > 0 else 0)
-        st.info(f"현재 모드: **{apt_label}** | 포상 기준 충족: **{len(elig_names_rank)}개** | "
-                f"전체 업체: **{agg_rank.shape[0]}개** | 연간사용량 합계: **{fmt_int(total_rank_usage)} m³**")
+        kpi_row([
+            {"label": "현재 모드", "value": apt_label.replace("공동주택(아파트) ", "아파트 "), "tone": "primary"},
+            {"label": "포상 기준 충족", "value": f"{len(elig_names_rank)}", "unit": "개", "tone": "gold"},
+            {"label": "전체 업체", "value": f"{agg_rank.shape[0]}", "unit": "개"},
+            {"label": "연간사용량 합계", "value": fmt_int(total_rank_usage), "unit": "m³", "tone": "green"},
+        ])
 
     st.markdown("---")
     only_elig = st.toggle("✅ 포상 기준 충족 업체만 보기", value=True,
@@ -564,7 +660,7 @@ with tab_rank:
         fig = px.bar(chart_df, x="시공업체", y="연간사용량합계", text="연간사용량합계", color_discrete_sequence=["#FFB300"])
         fig.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
         fig.update_layout(xaxis_title="시공업체", yaxis_title="추정 연간사용량 합계(m³)", margin=dict(l=10, r=10, t=40, b=10))
-        st.plotly_chart(fig, width="stretch")
+        show_fig(fig)
 
 # ==================================================
 # 탭3: 용도별 분석
@@ -610,7 +706,7 @@ with tab_type:
             fig_r = px.bar(res.head(15), x="시공업체", y="연간사용량_추정", text="추정 연간사용량(m³)")
             fig_r.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
             fig_r.update_layout(xaxis_title="시공업체", yaxis_title="단독주택 추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_r, width="stretch")
+            show_fig(fig_r)
 
     with sub_tab2:
         nonres_comp = (usage_by_type_nonres.groupby("시공업체")
@@ -630,7 +726,7 @@ with tab_type:
             fig_nr = px.bar(nonres_comp.head(15), x="시공업체", y="연간사용량_추정", text="추정 연간사용량(m³)")
             fig_nr.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
             fig_nr.update_layout(xaxis_title="시공업체", yaxis_title="가정용외 추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_nr, width="stretch")
+            show_fig(fig_nr)
 
     with sub_tab3:
         st.markdown("##### 📌 가정용외 용도별 1위 시공업체")
@@ -666,7 +762,7 @@ with tab_type:
             fig_t = px.bar(sub.head(15), x="시공업체", y="연간사용량_추정", text="추정 연간사용량(m³)")
             fig_t.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
             fig_t.update_layout(xaxis_title="시공업체", yaxis_title=f"{selected_type} 추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_t, width="stretch")
+            show_fig(fig_t)
 
             st.markdown("---")
             st.markdown(f"##### 🧾 {selected_type} 상세 리스트")
@@ -698,7 +794,7 @@ with tab_detail:
         fig2 = px.bar(comp_df, x="용도", y="연간사용량_추정", text="추정 연간사용량(m³)")
         fig2.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
         fig2.update_layout(xaxis_title="용도", yaxis_title="추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-        st.plotly_chart(fig2, width="stretch")
+        show_fig(fig2)
         st.dataframe(center_style(comp_df[["용도", "추정 연간사용량(m³)", "전수(전)"]]),
                      width="stretch", hide_index=True,
                      column_config={"추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)"),
@@ -750,7 +846,7 @@ with tab_special:
                        color_discrete_sequence=["#FFB300"])
         fig_s.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
         fig_s.update_layout(xaxis_title="시공업체", yaxis_title=f"{use_sel} 추정 연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-        st.plotly_chart(fig_s, width="stretch")
+        show_fig(fig_s)
 
         st.markdown("---")
         st.markdown(f"#### 🔎 {use_sel} 노력 분석 (어느 부분에 노력했나)")
@@ -758,12 +854,14 @@ with tab_special:
         comp_sel = st.selectbox("분석 업체 (기본 = 해당 용도 1위)", comp_opts, index=0, key=f"eff_{use_sel}")
         ea = effort_analysis(df_proc, use_sel, comp_sel, global_year)
         k = ea["kpi"]
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric(f"{use_sel} 시공 전수", f"{k['전수']:,} 전")
-        m2.metric("추정 연간사용량", f"{fmt_int(k['사용량'])} m³")
-        m3.metric("용도 내 점유율(사용량)", f"{k['점유율']*100:.1f}%")
-        m4.metric("2위 대비", "-" if np.isnan(k["2위대비"]) else f"{k['2위대비']:.1f} 배")
-        m5.metric("기존주택 개발", f"{k['기존주택수']:,} 전 ({k['기존주택비율']*100:.0f}%)")
+        kpi_row([
+            {"label": f"{use_sel} 시공 전수", "value": f"{k['전수']:,}", "unit": "전", "tone": "primary",
+             "sub": f"전당 평균 {fmt_int(k['전당평균'])} m³"},
+            {"label": "추정 연간사용량", "value": fmt_int(k["사용량"]), "unit": "m³", "tone": "green"},
+            {"label": "용도 내 점유율(사용량)", "value": f"{k['점유율']*100:.1f}", "unit": "%", "tone": "gold"},
+            {"label": "2위 대비", "value": "-" if np.isnan(k["2위대비"]) else f"{k['2위대비']:.1f}", "unit": "배"},
+            {"label": "기존주택 개발", "value": f"{k['기존주택수']:,}", "unit": "전", "sub": f"{k['기존주택비율']*100:.0f}% (참고)"},
+        ])
 
         st.success("\n\n".join(ea["sents"]))
 
@@ -774,7 +872,7 @@ with tab_special:
             fig_k = px.bar(kd, x="자체업종명", y="사용량", text="사용량")
             fig_k.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
             fig_k.update_layout(xaxis_title="업종", yaxis_title="연간사용량(m³)", margin=dict(l=10, r=10, t=30, b=10))
-            st.plotly_chart(fig_k, width="stretch")
+            show_fig(fig_k)
             kd_show = pd.DataFrame({
                 "업종": kd["자체업종명"], "전수(전)": kd["전수"], "연간사용량(m³)": kd["사용량"].map(lambda x: f"{x:,.0f}"),
                 "사용량 비중": kd["사용량 비중"].map(lambda x: f"{x*100:.1f}%"),
@@ -787,7 +885,7 @@ with tab_special:
             fig_g = px.bar(gd, x="규모", y="사용량", text="사용량")
             fig_g.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
             fig_g.update_layout(xaxis_title="규모", yaxis_title="연간사용량(m³)", margin=dict(l=10, r=10, t=30, b=10))
-            st.plotly_chart(fig_g, width="stretch")
+            show_fig(fig_g)
             gd_show = pd.DataFrame({"규모": gd["규모"], "전수(전)": gd["전수"],
                                     "연간사용량(m³)": gd["사용량"].map(lambda x: f"{x:,.0f}"),
                                     "사용량 비중": gd["사용량 비중"].map(lambda x: f"{x*100:.1f}%")})
@@ -798,7 +896,7 @@ with tab_special:
         fig_m = px.bar(mon, x="월", y="시공 전수", text="시공 전수")
         fig_m.update_traces(textposition="outside")
         fig_m.update_layout(xaxis_title="월", yaxis_title="시공 전수(전)", margin=dict(l=10, r=10, t=30, b=10))
-        st.plotly_chart(fig_m, width="stretch")
+        show_fig(fig_m)
 
         st.markdown("##### ④ 대형 고객 Top 5")
         tp = ea["top"].copy()
@@ -821,10 +919,11 @@ with tab_special:
                 st.info("고객명에서 확인되는 프랜차이즈가 없습니다.")
             else:
                 tot_u = ea["mine"]["연간사용량_추정"].sum()
-                f1, f2, f3 = st.columns(3)
-                f1.metric("프랜차이즈 확인 전수", f"{int(fr['전수'].sum()):,} 전")
-                f2.metric("프랜차이즈 사용량", f"{fmt_int(fr['연간사용량(m³)'].sum())} m³")
-                f3.metric("영업용 사용량 대비", f"{fr['연간사용량(m³)'].sum()/tot_u*100:.1f}%" if tot_u else "-")
+                kpi_row([
+                    {"label": "프랜차이즈 확인 전수", "value": f"{int(fr['전수'].sum()):,}", "unit": "전", "tone": "primary"},
+                    {"label": "프랜차이즈 사용량", "value": fmt_int(fr["연간사용량(m³)"].sum()), "unit": "m³", "tone": "green"},
+                    {"label": "영업용 사용량 대비", "value": f"{fr['연간사용량(m³)'].sum()/tot_u*100:.1f}" if tot_u else "-", "unit": "%", "tone": "gold"},
+                ])
                 top_n = fr.iloc[0]
                 top_u = fr.sort_values("연간사용량(m³)", ascending=False).iloc[0]
                 st.success(f"전수가 가장 많은 브랜드는 **{top_n['브랜드']}** ({int(top_n['전수'])}전), "
@@ -832,7 +931,7 @@ with tab_special:
                 fig_f = px.bar(fr.head(15), x="브랜드", y="연간사용량(m³)", text="전수")
                 fig_f.update_traces(texttemplate="%{text}전", textposition="outside")
                 fig_f.update_layout(xaxis_title="브랜드", yaxis_title="연간사용량(m³)", margin=dict(l=10, r=10, t=30, b=10))
-                st.plotly_chart(fig_f, width="stretch")
+                show_fig(fig_f)
                 st.dataframe(center_style(fr), width="stretch", hide_index=True,
                              column_config={"연간사용량(m³)": num_cfg("연간사용량(m³)")})
                 st.caption("※ 고객명 키워드로 분류한 결과입니다(비케이알=버거킹 운영사로 합산). 위 입력칸으로 브랜드를 추가하면 바로 반영됩니다.")
@@ -917,10 +1016,10 @@ with tab_yearly:
                                         "추정 연간사용량 합계(m³)": num_cfg("추정 연간사용량 합계(m³)")})
             fig_l1 = px.line(ys, x="연도", y=["전체 시공업체 수(1종)", "포상 기준 충족 업체 수"], markers=True)
             fig_l1.update_layout(yaxis_title="업체 수(개)", legend_title="구분", margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_l1, width="stretch")
+            show_fig(fig_l1)
             fig_l2 = px.line(ys, x="연도", y="포상 기준 충족 비율(%)", markers=True)
             fig_l2.update_layout(yaxis_title="포상 기준 충족 비율(%)", margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_l2, width="stretch")
+            show_fig(fig_l2)
 
         with sub2:
             st.markdown("#### 🔍 연도별 용도별 사용량 패턴 변화")
@@ -938,7 +1037,7 @@ with tab_yearly:
             fig_cat = px.bar(cat_df, x="연도", y="연간사용량(m³)", color="대분류", barmode="group", text="연간사용량(m³)")
             fig_cat.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
             fig_cat.update_layout(yaxis_title="연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_cat, width="stretch")
+            show_fig(fig_cat)
 
             type_df = pd.concat(rows_type, ignore_index=True) if rows_type else None
             st.markdown("---")
@@ -951,7 +1050,7 @@ with tab_yearly:
                 if sel_types:
                     fig_ty = px.line(type_df[type_df["용도"].isin(sel_types)], x="연도", y="연간사용량_추정", color="용도", markers=True)
                     fig_ty.update_layout(yaxis_title="연간사용량(m³)", margin=dict(l=10, r=10, t=40, b=10))
-                    st.plotly_chart(fig_ty, width="stretch")
+                    show_fig(fig_ty)
 
         with sub3:
             st.markdown("#### 🏗 업체별 연간 실적 추이")
@@ -972,11 +1071,11 @@ with tab_yearly:
             with ca:
                 fig_m2 = px.line(ct, x="연도", y="신규계량기 수(전)", markers=True)
                 fig_m2.update_layout(yaxis_title="신규계량기 수(전)", margin=dict(l=10, r=10, t=40, b=10))
-                st.plotly_chart(fig_m2, width="stretch")
+                show_fig(fig_m2)
             with cb:
                 fig_u = px.line(ct, x="연도", y="추정 연간사용량 합계(m³)", markers=True)
                 fig_u.update_layout(yaxis_title="추정 연간사용량 합계(m³)", margin=dict(l=10, r=10, t=40, b=10))
-                st.plotly_chart(fig_u, width="stretch")
+                show_fig(fig_u)
             st.dataframe(center_style(ct), width="stretch", hide_index=True,
                          column_config={"연도": st.column_config.NumberColumn("연도", format="%d"),
                                         "신규계량기 수(전)": num_cfg("신규계량기 수(전)", "전"),
@@ -998,4 +1097,4 @@ with tab_yearly:
             fig_top = px.bar(ay, x="시공업체", y="연간사용량합계", text="추정 연간사용량 합계(m³)")
             fig_top.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
             fig_top.update_layout(xaxis_title="시공업체", yaxis_title="추정 연간사용량 합계(m³)", margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_top, width="stretch")
+            show_fig(fig_top)
