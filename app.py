@@ -629,8 +629,15 @@ with tab_year_select:
     sc_all = sc_all[(sc_all["신규계량기수"] > 0) & (sc_all["연간사용량합계"] > 0)].copy()
     sc_all["구분"] = np.where((sc_all["신규계량기수"] >= MIN_METERS) & (sc_all["연간사용량합계"] >= MIN_ANNUAL),
                             "기준 충족", "기준 미달")
+    # 이전 연도에 기준을 충족했다가 이번 연도에 기준 미달이 된 업체 → "충족 후 미달"
+    sc_all = sc_all.sort_values(["시공업체", "연도"]).reset_index(drop=True)
+    _met = (sc_all["구분"] == "기준 충족").astype(int)
+    _ever_before = _met.groupby(sc_all["시공업체"]).cummax().groupby(sc_all["시공업체"]).shift(1).fillna(0).astype(bool)
+    sc_all.loc[(sc_all["구분"] == "기준 미달") & _ever_before, "구분"] = "충족 후 미달"
     sc_all["연간사용량(m³)"] = sc_all["연간사용량합계"].astype(float)
-    cmap = {"기준 충족": "#FFB300", "기준 미달": "#9AA7C2"}
+    cmap = {"기준 충족": "#FFB300", "충족 후 미달": "#8E44AD", "기준 미달": "#9AA7C2"}
+    cat_ord = {"구분": ["기준 충족", "충족 후 미달", "기준 미달"]}
+    n_drop = sc_all[sc_all["구분"] == "충족 후 미달"].groupby("연도").size().to_dict()
     rng_x = [0.7, float(sc_all["신규계량기수"].max()) * 1.5]            # px 로그축 range는 실제 값 단위
     rng_y = [float(sc_all["연간사용량(m³)"].min()) * 0.6, float(sc_all["연간사용량(m³)"].max()) * 1.6]
     path_mode = sc_pick.startswith("🧭")
@@ -661,20 +668,23 @@ with tab_year_select:
         fig_sc = px.scatter(sc_all, x="신규계량기수", y="연간사용량(m³)", color="구분", hover_name="시공업체",
                             animation_frame="연도", animation_group="시공업체", color_discrete_map=cmap,
                             log_x=True, log_y=True, labels={"신규계량기수": "신규계량기 수(전, 로그)"},
-                            range_x=rng_x, range_y=rng_y)
+                            range_x=rng_x, range_y=rng_y, category_orders=cat_ord)
     else:
         yr = sc_pick
         fig_sc = px.scatter(sc_all[sc_all["연도"] == yr], x="신규계량기수", y="연간사용량(m³)", color="구분",
                             hover_name="시공업체", color_discrete_map=cmap, log_x=True, log_y=True,
                             labels={"신규계량기수": "신규계량기 수(전, 로그)"}, range_x=rng_x, range_y=rng_y,
-                            title=f"{yr} 포상 기준 위치")
+                            title=f"{yr} 포상 기준 위치", category_orders=cat_ord)
     if not path_mode:
         fig_sc.update_traces(marker=dict(size=11, line=dict(width=1, color="white")))
     n_ok = {f"{y}년": int(data_by_year[y]["eligible"].shape[0]) for y in years}
 
     def _ok_note(label):
         return dict(xref="paper", yref="paper", x=0.985, y=1.0, xanchor="right", yanchor="bottom", showarrow=False,
-                    text=f"<b>기준 충족 {n_ok[label]}개 업체</b>", font=dict(size=20, color="#B26B00"),
+                    text=f"<b>기준 충족 {n_ok[label]}개 업체</b>"
+                         + (f"<br><span style='font-size:14px;color:#8E44AD'>충족 후 미달 {n_drop[label]}개</span>"
+                            if n_drop.get(label) else ""),
+                    font=dict(size=20, color="#B26B00"),
                     bgcolor="rgba(255,179,0,0.14)", bordercolor="#FFB300", borderwidth=1, borderpad=8)
 
     if path_mode:
@@ -702,7 +712,7 @@ with tab_year_select:
         except Exception:
             pass
     show_fig(fig_sc)
-    st.caption("점선 = 포상 기준(10전, 10만 m³). 연한 노란색 배경(오른쪽 위) = 기준 충족 구역입니다."
+    st.caption("점선 = 포상 기준(10전, 10만 m³). 연한 노란색 배경(오른쪽 위) = 기준 충족 구역, 보라색 점 = 이전 연도에 기준을 충족했다가 이번 연도에 미달이 된 업체입니다."
                + (" 🧭 선·화살표는 해당 업체의 연도별 이동 방향(숫자 = 연도)입니다." if path_mode else ""))
 
     st.markdown("---")
