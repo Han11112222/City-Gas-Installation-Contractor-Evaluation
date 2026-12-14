@@ -160,6 +160,9 @@ def show_fig(fig):
 
 BASE_DIR = Path(__file__).parent
 
+# 연도별 전체 등록 업체 수 (가스시설공사 1종 등록업체, 등록말소 제외) - 확인되는 연도만 입력
+REGISTERED_FIRMS = {2026: 247}
+
 # 연도별 파일 (연도 = 해당 연도 11월까지의 실적 파일, 없는 연도는 자동으로 건너뜀)
 YEARLY_FILES = {
     2023: BASE_DIR / "20231205-수요개발_신규공급계량기사용량현황.xlsx",
@@ -324,7 +327,7 @@ def preprocess(df_raw: pd.DataFrame, year: int = None, include_apt: bool = False
         df["기존주택"] = 0
 
     agg = df.groupby("시공업체").agg(
-        신규계량기수=("계량기번호", "nunique"),
+        신규계량기수=("계량기번호", "size"),
         연간사용량합계=("연간사용량_추정", "sum"),
         기존주택개발수=("기존주택", "sum"),
     )
@@ -336,13 +339,13 @@ def preprocess(df_raw: pd.DataFrame, year: int = None, include_apt: bool = False
 
     usage_by_type = (
         df.groupby(["시공업체", "용도"])
-        .agg(연간사용량_추정=("연간사용량_추정", "sum"), 전수=("계량기번호", "nunique"))
+        .agg(연간사용량_추정=("연간사용량_추정", "sum"), 전수=("계량기번호", "size"))
         .reset_index()
     )
     df_nonres = df[(df["용도"] != "단독주택") & (df["용도"] != "공동주택")].copy()
     usage_by_type_nonres = (
         df_nonres.groupby(["시공업체", "용도"])
-        .agg(연간사용량_추정=("연간사용량_추정", "sum"), 전수=("계량기번호", "nunique"))
+        .agg(연간사용량_추정=("연간사용량_추정", "sum"), 전수=("계량기번호", "size"))
         .reset_index()
     )
     return df, agg, eligible, usage_by_type, usage_by_type_nonres, month_cols
@@ -374,7 +377,7 @@ def load_yearly_dataset(exclude_transport: bool = True):
 # --------------------------------------------------
 def special_rank(df: pd.DataFrame, use: str) -> pd.DataFrame:
     d = df[df["용도"] == use]
-    r = d.groupby("시공업체").agg(전수=("계량기번호", "nunique"), 연간사용량=("연간사용량_추정", "sum")).reset_index()
+    r = d.groupby("시공업체").agg(전수=("계량기번호", "size"), 연간사용량=("연간사용량_추정", "sum")).reset_index()
     r["전당 평균(m³/전)"] = r["연간사용량"] / r["전수"]
     r = r.sort_values("연간사용량", ascending=False).reset_index(drop=True)
     r["순위"] = np.arange(1, len(r) + 1)
@@ -400,7 +403,7 @@ def franchise_analysis(mine: pd.DataFrame, brands: dict) -> pd.DataFrame:
         m = name.apply(lambda x: any(k.lower() in x.lower() for k in kws))
         if m.any():
             sub = mine[m]
-            rows.append({"브랜드": brand, "전수": sub["계량기번호"].nunique(),
+            rows.append({"브랜드": brand, "전수": sub["계량기번호"].size,
                          "연간사용량(m³)": sub["연간사용량_추정"].sum(),
                          "매장": ", ".join(sub["고객명"].astype(str).unique())})
     out = pd.DataFrame(rows)
@@ -416,7 +419,7 @@ def effort_analysis(df: pd.DataFrame, use: str, company: str, year: int):
     out = {"mine": mine}
     tot_use = all_use["연간사용량_추정"].sum()
     rk = special_rank(df, use)
-    my_sum, my_n = mine["연간사용량_추정"].sum(), mine["계량기번호"].nunique()
+    my_sum, my_n = mine["연간사용량_추정"].sum(), mine["계량기번호"].size
     second = rk[rk["시공업체"] != company]["연간사용량"].max() if len(rk) > 1 else np.nan
     out["kpi"] = {
         "전수": my_n, "사용량": my_sum,
@@ -427,8 +430,8 @@ def effort_analysis(df: pd.DataFrame, use: str, company: str, year: int):
         "기존주택비율": mine["기존주택"].sum() / my_n if my_n else 0,
     }
     # 업종별
-    by_kind = mine.groupby("자체업종명").agg(전수=("계량기번호", "nunique"), 사용량=("연간사용량_추정", "sum")).reset_index()
-    all_kind = all_use.groupby("자체업종명").agg(전체전수=("계량기번호", "nunique")).reset_index()
+    by_kind = mine.groupby("자체업종명").agg(전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum")).reset_index()
+    all_kind = all_use.groupby("자체업종명").agg(전체전수=("계량기번호", "size")).reset_index()
     by_kind = by_kind.merge(all_kind, on="자체업종명", how="left")
     by_kind["사용량 비중"] = by_kind["사용량"] / my_sum if my_sum else 0
     by_kind["업종 내 점유율(전수)"] = by_kind["전수"] / by_kind["전체전수"]
@@ -438,7 +441,7 @@ def effort_analysis(df: pd.DataFrame, use: str, company: str, year: int):
     rows = []
     for lo, hi, lab in GRADE_BINS:
         m = mine[(g >= lo) & (g <= hi)]
-        rows.append({"규모": lab, "전수": m["계량기번호"].nunique(), "사용량": m["연간사용량_추정"].sum()})
+        rows.append({"규모": lab, "전수": m["계량기번호"].size, "사용량": m["연간사용량_추정"].sum()})
     gdf = pd.DataFrame(rows)
     gdf["사용량 비중"] = gdf["사용량"] / my_sum if my_sum else 0
     out["grade"] = gdf
@@ -552,7 +555,8 @@ def cmp_kw(key, cur, unit="", fmt=lambda x: f"{x:,.0f}"):
 
 kpi_row([
     {"label": "시공실적 有 업체 (1종)", "value": f"{n_work:,}", "unit": "개", "tone": "primary",
-     "sub": f"공동주택 제외 {agg_all.shape[0]:,}개", **cmp_kw("work", n_work, "개")},
+     "sub": (f"전체 등록 업체 {REGISTERED_FIRMS[global_year]:,}개" if global_year in REGISTERED_FIRMS else f"시공실적 {n_work:,}개 업체"),
+     **cmp_kw("work", n_work, "개")},
     {"label": "포상 기준 충족 업체", "value": f"{eligible.shape[0]:,}", "unit": "개", "tone": "gold",
      "sub": f"충족 비율 {eligible.shape[0] / agg_all.shape[0] * 100 if agg_all.shape[0] else 0:.1f}%",
      **cmp_kw("elig", eligible.shape[0], "개")},
