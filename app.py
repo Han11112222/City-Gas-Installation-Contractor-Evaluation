@@ -794,6 +794,8 @@ with tab_year_select:
             d_ = data_by_year[y]["df_proc"]
             d_ = d_[(d_["용도"] != "단독주택") & (d_["용도"] != "공동주택")].copy()
             d_["구분"] = np.where(d_["용도"].isin(["산업용", "업무용", "영업용"]), d_["용도"], "기타")
+            _mc = get_month_cols(d_)
+            d_["기록사용량"] = d_[_mc].apply(pd.to_numeric, errors="coerce").sum(axis=1) if _mc else 0.0   # 기록된 월 실제 사용량 합계
             return d_
 
         _nh = {y: _nonhome(y) for y in years}
@@ -807,13 +809,15 @@ with tab_year_select:
             _yy = []
             for y in years:
                 _d = _nh[y][_nh[y]["구분"].isin(uses)]
-                _yy.append({"연도": f"{y}년", "전체 사용량(m³)": float(_d["연간사용량_추정"].sum()), "전수(전)": int(len(_d)),
+                _yy.append({"연도": f"{y}년", "예상 연간사용량(m³)": float(_d["연간사용량_추정"].sum()),
+                            "기록 사용량(m³)": float(_d["기록사용량"].sum()), "전수(전)": int(len(_d)),
                             "업체 수": int(_d["시공업체"].nunique())})
             _ydf = pd.DataFrame(_yy)
             st.dataframe(center_style(_ydf, lambda r: ["background-color:#E3F2FD;font-weight:bold"] * len(r)
                                       if r["연도"] == f"{_yr}년" else [""] * len(r)),
                          width="stretch", hide_index=True,
-                         column_config={"전체 사용량(m³)": num_cfg("전체 사용량(m³)"), "전수(전)": num_cfg("전수(전)", "전")})
+                         column_config={"예상 연간사용량(m³)": num_cfg("예상 연간사용량(m³)"), "기록 사용량(m³)": num_cfg("기록 사용량(m³)"),
+                                        "전수(전)": num_cfg("전수(전)", "전")})
             # 선택 연도 업체 리스트
             _d = _nh[_yr][_nh[_yr]["구분"].isin(uses)]
             if _d.empty:
@@ -823,17 +827,20 @@ with tab_year_select:
             _d["고객명"] = _d["고객명"].astype(str)
             _d["업종"] = _d["자체업종명"].astype(str) if "자체업종명" in _d.columns else ""
             _rk = (_d.groupby(["고객명", "시공업체"], as_index=False)
-                     .agg(업종=("업종", "first"), 전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum")))
+                     .agg(업종=("업종", "first"), 전수=("계량기번호", "size"), 사용량=("연간사용량_추정", "sum"),
+                          기록=("기록사용량", "sum")))
             _rk = _rk.sort_values("사용량", ascending=False).reset_index(drop=True)
             _rk["순위"] = np.arange(1, len(_rk) + 1)
             _rk["비중"] = (_rk["사용량"] / _rk["사용량"].sum() * 100).map(lambda x: f"{x:.1f}%")
-            _rk = _rk.rename(columns={"전수": "전수(전)", "사용량": "추정 연간사용량(m³)"})
+            _rk = _rk.rename(columns={"전수": "전수(전)", "사용량": "예상 연간사용량(m³)", "기록": "기록 사용량(m³)"})
             st.caption(f"{_yr}년 {title} 고객 리스트 · 고객 {len(_rk)}곳 ({int(_rk['전수(전)'].sum()):,}전)")
-            st.dataframe(center_style(_rk[["순위", "고객명", "시공업체", "업종", "전수(전)", "추정 연간사용량(m³)", "비중"]], _hl_top),
+            st.dataframe(center_style(_rk[["순위", "고객명", "시공업체", "업종", "전수(전)", "예상 연간사용량(m³)", "기록 사용량(m³)", "비중"]], _hl_top),
                          width="stretch", hide_index=True, height=min(36 * (len(_rk) + 1) + 3, 460),
                          column_config={"순위": st.column_config.NumberColumn("순위", width="small", format="%d"),
                                         "전수(전)": num_cfg("전수(전)", "전"),
-                                        "추정 연간사용량(m³)": num_cfg("추정 연간사용량(m³)")})
+                                        "예상 연간사용량(m³)": num_cfg("예상 연간사용량(m³)"),
+                                        "기록 사용량(m³)": num_cfg("기록 사용량(m³)")})
+            st.caption("예상 연간사용량 = 기록된 월 평균 × 12 / 기록 사용량 = 실제 기록된 월(공급 후 ~ 2026.11) 사용량 합계")
 
         if len(_sections) == 2:
             for _col, (t_, u_) in zip(st.columns(2), _sections):
