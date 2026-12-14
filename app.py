@@ -617,7 +617,7 @@ with tab_year_select:
         show_fig(fig)
 
     st.markdown("#### 🎯 포상 기준 위치 (전체 업체)")
-    sc_opts = [f"{y}년" for y in years] + (["▶ 연도별 변화"] if len(years) > 1 else [])
+    sc_opts = [f"{y}년" for y in years] + (["▶ 연도별 변화", "🧭 충족 업체 이동 경로"] if len(years) > 1 else [])
     sc_pick = st.radio("연도", sc_opts, index=years.index(selected_year), horizontal=True,
                        key="sc_year_pick", label_visibility="collapsed")
     frames = []
@@ -633,7 +633,30 @@ with tab_year_select:
     cmap = {"기준 충족": "#FFB300", "기준 미달": "#9AA7C2"}
     rng_x = [0.7, float(sc_all["신규계량기수"].max()) * 1.5]            # px 로그축 range는 실제 값 단위
     rng_y = [float(sc_all["연간사용량(m³)"].min()) * 0.6, float(sc_all["연간사용량(m³)"].max()) * 1.6]
-    if sc_pick.startswith("▶"):
+    path_mode = sc_pick.startswith("🧭")
+    ref_year = years[-1]
+    if path_mode:
+        targets = data_by_year[ref_year]["eligible"].index.tolist()
+        pdf = sc_all[sc_all["시공업체"].isin(targets)].sort_values(["시공업체", "연도"]).copy()
+        pdf["연도표시"] = pdf["연도"].str.replace("년", "")
+        order = [t for t in targets if t in set(pdf["시공업체"])]
+        # 이동이 잘 보이도록 축을 대상 업체 범위로 확대
+        rng_x = [min(float(pdf["신규계량기수"].min()), MIN_METERS) * 0.6, float(pdf["신규계량기수"].max()) * 1.6]
+        rng_y = [min(float(pdf["연간사용량(m³)"].min()), MIN_ANNUAL) * 0.6, float(pdf["연간사용량(m³)"].max()) * 1.8]
+        fig_sc = px.line(pdf, x="신규계량기수", y="연간사용량(m³)", color="시공업체", markers=True, text="연도표시",
+                         hover_name="시공업체", log_x=True, log_y=True, range_x=rng_x, range_y=rng_y,
+                         labels={"신규계량기수": "신규계량기 수(전, 로그)"}, category_orders={"시공업체": order},
+                         title=f"{ref_year}년 기준 충족 {len(order)}개 업체의 연도별 이동")
+        fig_sc.update_traces(textposition="top center", textfont=dict(size=11), marker=dict(size=9),
+                             line=dict(width=2))
+        import math as _m
+        for tr in fig_sc.data:                       # 업체별 이동 방향 화살표 (로그축 → log10 좌표)
+            xs, ys = list(tr.x), list(tr.y)
+            for a_ in range(1, len(xs)):
+                fig_sc.add_annotation(x=_m.log10(xs[a_]), y=_m.log10(ys[a_]), ax=_m.log10(xs[a_ - 1]), ay=_m.log10(ys[a_ - 1]),
+                                      xref="x", yref="y", axref="x", ayref="y", showarrow=True, arrowhead=3,
+                                      arrowsize=1.2, arrowwidth=2, arrowcolor=tr.line.color, standoff=6, text="")
+    elif sc_pick.startswith("▶"):
         sc_all = sc_all.sort_values("연도")
         fig_sc = px.scatter(sc_all, x="신규계량기수", y="연간사용량(m³)", color="구분", hover_name="시공업체",
                             animation_frame="연도", animation_group="시공업체", color_discrete_map=cmap,
@@ -645,7 +668,8 @@ with tab_year_select:
                             hover_name="시공업체", color_discrete_map=cmap, log_x=True, log_y=True,
                             labels={"신규계량기수": "신규계량기 수(전, 로그)"}, range_x=rng_x, range_y=rng_y,
                             title=f"{yr} 포상 기준 위치")
-    fig_sc.update_traces(marker=dict(size=11, line=dict(width=1, color="white")))
+    if not path_mode:
+        fig_sc.update_traces(marker=dict(size=11, line=dict(width=1, color="white")))
     n_ok = {f"{y}년": int(data_by_year[y]["eligible"].shape[0]) for y in years}
 
     def _ok_note(label):
@@ -653,12 +677,16 @@ with tab_year_select:
                     text=f"<b>기준 충족 {n_ok[label]}개 업체</b>", font=dict(size=20, color="#B26B00"),
                     bgcolor="rgba(255,179,0,0.14)", bordercolor="#FFB300", borderwidth=1, borderpad=8)
 
-    if sc_pick.startswith("▶"):
+    if path_mode:
+        pass
+    elif sc_pick.startswith("▶"):
         fig_sc.update_layout(annotations=[_ok_note(f"{years[0]}년")])
         for _f in fig_sc.frames:
             _f.layout = dict(annotations=[_ok_note(_f.name)])
     else:
         fig_sc.update_layout(annotations=[_ok_note(sc_pick)])
+    fig_sc.add_shape(type="rect", xref="x", yref="y", x0=MIN_METERS, x1=rng_x[1], y0=MIN_ANNUAL, y1=rng_y[1],
+                     fillcolor="rgba(255,179,0,0.13)", line=dict(width=0), layer="below")   # 기준 충족 구역 배경
     fig_sc.add_vline(x=MIN_METERS, line_dash="dot", line_color="#E5604D")
     fig_sc.add_hline(y=MIN_ANNUAL, line_dash="dot", line_color="#E5604D")
     fig_sc.update_layout(yaxis_title="추정 연간사용량(m³, 로그)", height=585,
@@ -674,7 +702,8 @@ with tab_year_select:
         except Exception:
             pass
     show_fig(fig_sc)
-    st.caption("점선 = 포상 기준(10전, 10만 m³). 오른쪽 위 영역이 기준 충족 업체입니다.")
+    st.caption("점선 = 포상 기준(10전, 10만 m³). 연한 노란색 배경(오른쪽 위) = 기준 충족 구역입니다."
+               + (" 🧭 선·화살표는 해당 업체의 연도별 이동 방향(숫자 = 연도)입니다." if path_mode else ""))
 
     st.markdown("---")
     st.markdown("#### 🔍 연도별 용도별 사용량 패턴 변화")
